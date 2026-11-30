@@ -638,7 +638,19 @@ def _unanswerable(components: list[dict], link_coverage: dict) -> list[str]:
 
 
 def _next_steps(components: list[dict]) -> list[dict]:
-    """Measurements that would close a gap — never advice about changing the stack."""
+    """Measurements that would close a gap — never advice about changing the stack.
+
+    The price is the price of the whole row. One row covers every component the same command
+    would measure, and it used to carry a *single component's* estimate while printing
+    "covers: a, b, c, …" directly underneath — so the figure read as the cost of running the
+    command and was short by however many components the row had gathered.
+
+    That is not a hypothetical misreading. Real batches were run against rows quoting a
+    per-component figure, measured every pending component, and cost an order of magnitude
+    more than the row said. The per-component estimate was also too low, which is fixed
+    where the estimate is built, but this row is what multiplied that error by however many
+    components it had gathered.
+    """
     steps: dict[str, dict] = {}
     for component in components:
         nxt = component.get("next_measurement")
@@ -647,9 +659,17 @@ def _next_steps(components: list[dict]) -> list[dict]:
         key = f"{nxt['link']}:{nxt['method']}"
         entry = steps.setdefault(key, {
             "link": nxt["link"], "method": nxt["method"],
-            "estimated_usd": nxt["estimated_usd"], "note": nxt["note"], "components": [],
+            "estimated_usd": 0.0, "estimated_usd_each": nxt["estimated_usd"],
+            "estimated_usd_range": None, "note": nxt["note"], "components": [],
         })
         entry["components"].append(component["name"])
+        entry["estimated_usd"] = round(
+            (entry["estimated_usd"] or 0.0) + (nxt["estimated_usd"] or 0.0), 2)
+        span = nxt.get("estimated_usd_range")
+        if span:
+            carried = entry["estimated_usd_range"] or (0.0, 0.0)
+            entry["estimated_usd_range"] = (round(carried[0] + span[0], 2),
+                                            round(carried[1] + span[1], 2))
     return sorted(steps.values(), key=lambda s: (s["estimated_usd"] or 0.0, s["link"]))
 
 
@@ -1444,14 +1464,23 @@ def _render(data: dict) -> str:
               ""]
     if data["next_steps"]:
         for step in data["next_steps"]:
-            price = _price(step["estimated_usd"])
+            # Not `count`: that is the imported pluralizer, and shadowing it here left an
+            # unrelated branch of this same function raising UnboundLocalError.
+            covered = len(step["components"])
+            span = step.get("estimated_usd_range")
+            # The range when there is one, because the spread between arms is real and a
+            # single figure reads as precision this does not have. Either way the price is
+            # labelled as the whole command's, since that is what a reader would spend.
+            price = (f"${span[0]:,.2f}–${span[1]:,.2f}" if span
+                     else _price(step["estimated_usd"]))
             names = tr(en=", ".join(step["components"][:5]),
                        zh="、".join(step["components"][:5]))
-            more = len(step["components"]) > 5
+            more = covered > 5
             method = _method_labels().get(step["method"], step["method"])
-            lines += [tr(en=f"- **close `{_link_labels()[step['link']]}`** ({price}): "
-                            f"{method}",
-                         zh=f"- **补「{_link_labels()[step['link']]}」**（{price}）：{method}"),
+            lines += [tr(en=f"- **close `{_link_labels()[step['link']]}`** "
+                            f"({price} for all {covered}): {method}",
+                         zh=f"- **补「{_link_labels()[step['link']]}」**"
+                            f"（{price}，{covered} 项合计）：{method}"),
                       tr(en=f"  - covers: {names}{' and more' if more else ''}",
                          zh=f"  - 涉及：{names}{' 等' if more else ''}"),
                       f"  - {step['note']}"]

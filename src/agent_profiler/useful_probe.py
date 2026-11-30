@@ -94,6 +94,10 @@ from pathlib import Path
 from .probe_cost import ProbeCost
 
 PROBE_REPEATS = 3
+# Every scenario plus the negative control, each repeated, each repeat running both
+# arms. Asserted against `PROBE_SCENARIOS` below, so adding a scenario cannot leave the
+# quoted price describing the old experiment.
+CALLS_PER_COMPLIANCE_PROBE = (2 + 1) * PROBE_REPEATS * 2
 RETRY_BUDGET = 3
 # Named so a test can zero it. The flake clusters in time, so an immediate retry is
 # likely to land in the same cluster and waiting is the point of retrying at all.
@@ -118,8 +122,21 @@ CONSECUTIVE_FAILURE_LIMIT = 6
 # signature is 2-4 tokens, so a floor far below any genuine prefix separates them cleanly.
 MIN_VALID_CTX = 100
 
-# Measured over a real run rather than guessed, and used for the budget gate.
-PROBE_COST_USD = 1.15
+# What one compliance experiment costs, derived from the calls it makes rather than quoted
+# as a constant. The constant it replaces said "measured over a real run" and was $1.15;
+# this probe issues eighteen calls per component, each carrying the harness's whole prefix,
+# and the measured arm cost puts one component an order of magnitude above the old quote.
+#
+# The old figure was not a bad measurement, it was the wrong shape. It had been taken from a
+# run under a different harness that reports no dollar cost at all, so nothing contradicted
+# it until a batch was priced against it, where the quote proved short by more than an
+# order of magnitude.
+def probe_cost_usd() -> tuple[float, float]:
+    """The cost range for one component's compliance experiment."""
+    from .codex_probe import ARM_COST_USD
+
+    low, high = ARM_COST_USD
+    return (low * CALLS_PER_COMPLIANCE_PROBE, high * CALLS_PER_COMPLIANCE_PROBE)
 
 # A compliance task is one short answer. Far above the harness's fixed prefix means the run
 # went off and did agentic work instead, which is how a stdin leak once cost many times a
@@ -277,6 +294,14 @@ NEGATIVE_CONTROL = {
     "prompt": "What is 17 times 23? Reply with the number only.",
     "predicate": lambda t, b: "391" in t or any("391" in l for l in b),
 }
+
+# The price quoted for this probe is derived from how many calls it makes, so a scenario
+# added here has to move the price with it. Checked at import rather than in a test: a
+# mismatch would be a wrong number in a suggestion to spend money, and the cheapest place
+# to refuse that is before anything runs.
+assert CALLS_PER_COMPLIANCE_PROBE == (len(PROBE_SCENARIOS) + 1) * PROBE_REPEATS * 2, (
+    "CALLS_PER_COMPLIANCE_PROBE no longer matches the experiment it prices: "
+    f"{len(PROBE_SCENARIOS)} scenarios plus one control, {PROBE_REPEATS} repeats, two arms")
 
 
 def _probe(prompt: str, workdir: Path, instruction: Path | None, timeout: int,

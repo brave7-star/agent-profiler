@@ -534,10 +534,27 @@ SKILL_LIST_PROMPT = ("List the names of the skills available to you, one per lin
 # The arm's plugin needs a name, and it ends up in the listing as `<plugin>:<skill>`, so a
 # short one keeps the channel's own overhead small.
 ARM_PLUGIN_NAME = "arm"
-# Measured, not guessed: from two real two-pair runs, agreeing to three decimal places.
-    # Rounded up,
-# because a price tag in a recommendation should not undersell the spend it is proposing.
-SKILL_PROBE_COST_USD = 0.18
+
+# What one arm of one pair costs, measured over real batches rather than guessed.
+#
+# This replaces a flat per-component figure whose comment claimed it was measured over two
+# real runs. It was wrong by an order of magnitude — quoted $0.18, actual $0.98 to $1.58 per
+# component — and the reason is in the shape of the measurement rather than in the arithmetic:
+#
+#     a probe sends the harness's whole fixed prefix, four times, to learn the size of one
+#     component that contributes a fraction of a percent of it
+#
+# So the cost tracks the baseline and the number of calls, and *not* the component. The data
+# says so plainly: the smallest components measured averaged a *higher* per-call cost than
+# the largest, so the component's own size does not predict the spend even in direction.
+# Quoting per component therefore cannot be right at any constant — the figure has to be
+# built from the calls a probe actually makes.
+#
+# The range is kept because the spread is real (one arm's prefix varies with what the harness
+# loads that run), and a single number would read as precision this does not have.
+ARM_COST_USD = (0.22, 0.30)
+# Two pairs, two arms each.
+CALLS_PER_PREFIX_PROBE = 4
 
 
 def _plugin_with_one_skill(tmp: Path, skill_dir: Path) -> Path:

@@ -567,7 +567,17 @@ def test_a_claude_instruction_cost_is_offered_because_the_route_now_works():
         nxt = sc._next_measurement(component)
 
     assert nxt["link"] == "cost" and nxt["achievable"] is True
-    assert nxt["estimated_usd"] == 0.15
+    # The price is derived from the calls the probe makes, not a constant. Pinned as the
+    # arithmetic rather than as a figure, because a literal here would have to be edited
+    # whenever the measured arm cost is refreshed — and the two drifting apart is exactly
+    # what produced a per-component quote against a batch costing many times it.
+    from agent_profiler.codex_probe import ARM_COST_USD, CALLS_PER_PREFIX_PROBE
+
+    low, high = (c * CALLS_PER_PREFIX_PROBE for c in ARM_COST_USD)
+    assert nxt["estimated_usd_range"] == (low, high)
+    # Quoted at the top of the range: this number sits in a suggestion to spend money, and
+    # a reader quoted the midpoint and charged the maximum was misled.
+    assert nxt["estimated_usd"] == round(high, 2)
     assert "unsolved" not in nxt["method"]
     # The channel caveat has to travel with the offer, not be discovered afterwards.
     assert "byte-identical" in nxt["note"]

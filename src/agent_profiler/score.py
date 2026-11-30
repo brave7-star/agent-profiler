@@ -1742,6 +1742,30 @@ def _measurability_totals(components: list[dict]) -> dict:
     return totals
 
 
+def _prefix_probe_cost() -> tuple[float, float]:
+    """What one prefix-differencing probe of one component costs, as a range.
+
+    Built from the calls a probe makes rather than quoted as a per-component constant,
+    because the cost does not track the component. A probe sends the harness's whole fixed
+    prefix four times to learn the size of something contributing a fraction of a percent of
+    it, so two flat constants — $0.15 for an instruction file, $0.18 for a skill — understated
+    real batches by roughly tenfold: measured per component, $0.18 to $1.58.
+    """
+    from .codex_probe import ARM_COST_USD, CALLS_PER_PREFIX_PROBE
+
+    low, high = ARM_COST_USD
+    return (low * CALLS_PER_PREFIX_PROBE, high * CALLS_PER_PREFIX_PROBE)
+
+
+def _quote(span: tuple[float, float]) -> float:
+    """One number for a field that holds one, taken from the top of the range.
+
+    The top rather than the middle: this figure sits in a suggestion to spend money, and a
+    reader who is quoted the midpoint and charged the maximum was misled by the quote.
+    """
+    return round(span[1], 2)
+
+
 def _candidate(component: dict, link: str) -> dict:
     """What it would take to close one missing link, and whether that is possible at all."""
     blocker = component["links"][link]["blocker"]
@@ -1790,12 +1814,13 @@ def _candidate(component: dict, link: str) -> dict:
     if link == "useful" and kind == "skills":
         rules = stated_rules(component)[1]
         if rules:
-            from .useful_probe import PROBE_COST_USD
+            from .useful_probe import probe_cost_usd
 
             return {"link": link, "achievable": True,
                     "method": 'compliance probe through the skill arm '
                               '(`--setting-sources ""` plus `--plugin-dir`)',
-                    "estimated_usd": PROBE_COST_USD,
+                    "estimated_usd": _quote(probe_cost_usd()),
+                    "estimated_usd_range": probe_cost_usd(),
                     "note": f"this skill states {len(rules)} rule(s) a machine can verify, "
                     "so an interleaved pair decides the question with nothing grading it"}
 
@@ -1834,10 +1859,12 @@ def _candidate(component: dict, link: str) -> dict:
             # file's `loaded` link became provable at all.
             return {"link": link, "achievable": True,
                     "method": "codex rollout differencing (`measure-instructions`)",
-                    "estimated_usd": 0.15,
+                    "estimated_usd": _quote(_prefix_probe_cost()),
+                    "estimated_usd_range": _prefix_probe_cost(),
                     "note": "injects a copy of the file into a controlled CODEX_HOME and "
-                    "differences the prefix across interleaved pairs; the dollar figure is "
-                    "a rough estimate, the token difference is measured directly"}
+                    "differences the prefix across interleaved pairs. The dollar figure is "
+                    "built from the four calls the probe makes, each carrying the harness's "
+                    "whole prefix; the token difference is measured directly"}
         if kind == "claude_md":
             # Recorded as unsolved for weeks on a half-true premise. Removal from a copied
             # config does fail — it hides the auth token. Additive injection does not: it
@@ -1845,7 +1872,8 @@ def _candidate(component: dict, link: str) -> dict:
             # existed. With them it returns the same figure in both arm orders, spread 0.
             return {"link": link, "achievable": True,
                     "method": "claude prefix differencing (`measure-instructions`)",
-                    "estimated_usd": 0.15,
+                    "estimated_usd": _quote(_prefix_probe_cost()),
+                    "estimated_usd_range": _prefix_probe_cost(),
                     "note": "appends a verbatim copy with --append-system-prompt-file "
                     "against a --bare baseline across interleaved pairs; the content is "
                     "byte-identical but arrives through a different channel, so this is "
@@ -1862,11 +1890,10 @@ def _candidate(component: dict, link: str) -> dict:
                         "note": "`--plugin-dir` is a Claude Code flag, so a "
                         f"{'/'.join(harnesses)} skill's prefix cost cannot be measured by "
                         "this tool today"}
-            from .codex_probe import SKILL_PROBE_COST_USD
-
             return {"link": link, "achievable": True,
                     "method": "skill prefix differencing (`measure-skills`)",
-                    "estimated_usd": SKILL_PROBE_COST_USD,
+                    "estimated_usd": _quote(_prefix_probe_cost()),
+                    "estimated_usd_range": _prefix_probe_cost(),
                     "note": "adds a copy of the skill through --plugin-dir against a "
                     '--setting-sources "" baseline across interleaved pairs, with each arm '
                     "listing its own skills so the pair proves it differs by this one; the "
@@ -1898,7 +1925,7 @@ def _candidate(component: dict, link: str) -> dict:
             # states a rule a machine can check, so that is tested rather than promised:
             # a probe launched against a file with no quotable rule would refuse and the
             # money would be spent discovering what is readable for free.
-            from .useful_probe import PROBE_COST_USD, scorable_checks
+            from .useful_probe import probe_cost_usd, scorable_checks
 
             path = Path(component.get("path") or "")
             try:
@@ -1908,7 +1935,8 @@ def _candidate(component: dict, link: str) -> dict:
             if stated:
                 return {"link": link, "achievable": True,
                         "method": "compliance probe (`measure-useful`)",
-                        "estimated_usd": PROBE_COST_USD,
+                        "estimated_usd": _quote(probe_cost_usd()),
+                        "estimated_usd_range": probe_cost_usd(),
                         "note": f"this file states {len(stated)} rule(s) a machine can "
                         "verify, so interleaved arms with and without it decide the "
                         "question without a model grading anything"}

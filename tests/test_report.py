@@ -1273,6 +1273,82 @@ def test_stability_is_checked_against_whichever_weights_are_in_force():
     assert compared == {"a", "b"}, compared
 
 
+def test_a_next_step_prices_every_component_the_command_would_measure():
+    """The row used to quote one component's cost while covering several.
+
+    The command behind a row measures every component the row gathered, so the price has to
+    be the row's. Two real batches were run against rows quoting a single component's
+    estimate and cost an order of magnitude more, because the figure sat directly above
+    "covers: a, b, c, …" and read as the price of running the command.
+    """
+    def pending(name):
+        c = _scorable_component(name)
+        c["links"]["cost"] = sc._unproven("not measured", sc.NOT_MEASURED)
+        c["kind"] = "claude_md"
+        c["path"] = f"/w/{name}"
+        c["next_measurement"] = {
+            "link": "cost", "method": "claude prefix differencing (`measure-instructions`)",
+            "achievable": True, "estimated_usd": 1.2, "estimated_usd_range": (0.88, 1.2),
+            "note": "byte-identical copy",
+        }
+        return c
+
+    steps = rp._next_steps([pending("a"), pending("b"), pending("c")])
+    assert len(steps) == 1, steps
+    row = steps[0]
+    assert len(row["components"]) == 3
+    # The total, not one component's share, and the per-component figure stays available.
+    assert row["estimated_usd"] == 3.6
+    assert row["estimated_usd_each"] == 1.2
+    assert row["estimated_usd_range"] == (2.64, 3.6)
+
+    # `_render` returns the finished text, not a list of lines.
+    text = rp._render({**_next_step_stub(), "next_steps": steps})
+    # The rendered line has to say the price covers all of them, or the reader is back to
+    # dividing it themselves.
+    assert "3 项合计" in text, [l for l in text.splitlines() if "补「" in l]
+    assert "$2.64" in text and "$3.60" in text
+
+
+def test_a_probe_price_follows_the_calls_the_probe_makes():
+    """Pinned as the arithmetic, because the two drifting apart is the whole defect.
+
+    A flat constant cannot be right: the cost is dominated by the harness's fixed prefix
+    sent once per call, so it scales with calls and not with the component. A compliance
+    probe makes far more calls than a prefix probe and must be quoted far higher.
+    """
+    from agent_profiler.codex_probe import ARM_COST_USD, CALLS_PER_PREFIX_PROBE
+    from agent_profiler.useful_probe import CALLS_PER_COMPLIANCE_PROBE, probe_cost_usd
+
+    prefix = sc._prefix_probe_cost()
+    assert prefix == tuple(c * CALLS_PER_PREFIX_PROBE for c in ARM_COST_USD)
+    assert probe_cost_usd() == tuple(c * CALLS_PER_COMPLIANCE_PROBE for c in ARM_COST_USD)
+    # The compliance probe is the dearer one, in the ratio of the calls each makes.
+    assert probe_cost_usd()[1] / prefix[1] == CALLS_PER_COMPLIANCE_PROBE / CALLS_PER_PREFIX_PROBE
+
+
+def _next_step_stub():
+    """The least `_render` needs to print a next-steps section."""
+    return {
+        "root": "/w", "generated_at": "2026-01-01 00:00",
+        "observed": {"installed": {"files": 0, "bytes": 0, "by_kind": {}, "entities": {},
+                                   "entity_files": {}, "bundled_files": 0},
+                     "sessions": 0,
+                     "link_coverage": {k: {"proven": 0, "partial": 0, "unproven": 0}
+                                       for k in ("installed", "loaded", "used", "useful",
+                                                 "cost")},
+                     "components_total": 0, "components_scorable": 0, "tokens_spent": 0},
+        "components": [], "unmatched_measurements": [], "relocation_candidates": [],
+        "stack_score": {"withheld": True, "value": None, "reason": "x"}, "sessions": 0,
+        "always_on": [], "diverged_duplicates": [], "reliability": [], "verdicts": [],
+        "profile": "balanced", "cost": [], "carried": [], "stack_cost": {},
+        "unanswerable": [], "blind_spots": [], "blind_spots_not_applicable": [],
+        "headline": "x", "findings": [], "standing": {}, "measurement_conflicts": [],
+        "profiler_cost": {"stage": "report", "llm_input_tokens": 0, "llm_output_tokens": 0,
+                          "cost_usd": 0.0, "elapsed_ms": 0.0},
+    }
+
+
 def test_a_contested_figure_is_named_in_the_text_a_reader_actually_runs():
     """The detector, its wiring into `score` and its tests all existed — and `_render`
     never printed it.
