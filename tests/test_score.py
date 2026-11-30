@@ -792,10 +792,11 @@ def test_one_file_measured_many_times_is_one_disagreement_naming_every_figure():
     _, none = sc._index_measurements([_sound("/w/D.md", 500)] * 2, lambda v: v, "codex")
     assert none == []
 
-    # Two contested files stay two records.
+    # Two contested files stay two records. The figures clear the noise band, so each pair
+    # is a real disagreement rather than one the agreement rule would discard first.
     _, two = sc._index_measurements(
-        [_sound("/w/E.md", 1), _sound("/w/E.md", 2),
-         _sound("/w/F.md", 3), _sound("/w/F.md", 4)], lambda v: v, "codex")
+        [_sound("/w/E.md", 100), _sound("/w/E.md", 700),
+         _sound("/w/F.md", 300), _sound("/w/F.md", 900)], lambda v: v, "codex")
     assert len(two) == 2
 
 
@@ -816,10 +817,73 @@ def test_a_skill_measured_twice_is_reported_like_an_instruction_file():
         clashes = sc.measurement_conflicts(evaluation)
         assert len(clashes) == 1, clashes
         assert [f["mean_tokens"] for f in clashes[0]["figures"]] == [200, 900]
-        # Instruction files keep working, so this is an addition and not a swap.
+        # Instruction files keep working, so this is an addition and not a swap. The
+        # figures have to clear the noise band, or this fixture is disqualified by the
+        # agreement rule instead of by the detector it is here to exercise.
         other = {"instruction_measurements": [
-            _measurement("/w/AGENTS.md", 10), _measurement("/w/AGENTS.md", 20)]}
+            _measurement("/w/AGENTS.md", 300), _measurement("/w/AGENTS.md", 900)]}
         assert len(sc.measurement_conflicts(other)) == 1
+
+
+def test_repeat_readings_closer_than_the_probe_can_resolve_are_not_a_disagreement():
+    """Exact inequality reported a 1-token difference as a contradiction.
+
+    Most of what a repeat-measured store flags that way differs by a token or three — far
+    inside the band the probe can resolve — which buries the occasional file whose readings
+    really do diverge. The warning block becomes noise, and a reader who learns to skip it
+    loses the finding it exists to carry.
+    """
+    from agent_profiler.codex_probe import MIN_DETECTABLE_TOKENS as band
+
+    # The shapes a repeat-measured store produces: a repeat that lands one token off, a
+    # three-token drift, and a decrease. Each was reported as a contradiction.
+    for figures in ([510, 510, 511], [1_310, 1_313], [620, 619], [860, 861]):
+        rows = [_sound("/w/A.md", f) for f in figures]
+        _, conflicts = sc._index_measurements(rows, lambda v: v, "codex")
+        assert conflicts == [], figures
+
+    # The rule is the band itself, so the edge is pinned on both sides rather than at some
+    # round number that happens to sit near it.
+    _, inside = sc._index_measurements(
+        [_sound("/w/B.md", 1_000), _sound("/w/B.md", 1_000 + band)], lambda v: v, "codex")
+    assert inside == []
+    _, outside = sc._index_measurements(
+        [_sound("/w/C.md", 1_000), _sound("/w/C.md", 1_001 + band)], lambda v: v, "codex")
+    assert len(outside) == 1
+
+    # A genuine divergence still reports, and the sound reading is still what gets used.
+    _, real = sc._index_measurements(
+        [_unsound("/w/D.md", 5_200), _unsound("/w/D.md", 4_100), _sound("/w/D.md", 4_900)],
+        lambda v: v, "codex")
+    assert len(real) == 1
+    assert real[0]["used"] == 4_900
+
+
+def test_agreement_within_the_band_does_not_hide_that_a_reading_was_disqualified():
+    """Suppressing the disagreement must not suppress the unsoundness.
+
+    Two readings a token apart are one observation twice, so there is no conflict to
+    report — but if the one that gets used carries a disqualifying marker, that is a
+    separate fact and it travels on its own path. Silencing the first is only safe while
+    the second still speaks.
+    """
+    rows = [_unsound("/w/A.md", 700), _unsound("/w/A.md", 701)]
+    chosen, conflicts = sc._index_measurements(rows, lambda v: v, "codex")
+    assert conflicts == []
+    used = chosen[("/w/A.md", "codex")]
+    assert sc._unstable_prefix(used) is not None
+    assert not sc._reading_is_sound(used)
+
+
+def test_a_reading_with_no_figure_at_all_is_still_reported():
+    """The band needs two numbers. A reading missing `mean_tokens` gives it one, and the
+    comparison must not quietly decide that counts as agreement — the failure this guard
+    exists to prevent is hiding a disagreement, not printing one too many.
+    """
+    rows = [_sound("/w/A.md", 700), dict(_sound("/w/A.md", 700), mean_tokens=None)]
+    _, conflicts = sc._index_measurements(rows, lambda v: v, "codex")
+    assert len(conflicts) == 1
+    assert [f["mean_tokens"] for f in conflicts[0]["figures"]] == [700, None]
 
 
 def test_one_file_measured_in_both_harnesses_is_two_facts_not_a_disagreement():

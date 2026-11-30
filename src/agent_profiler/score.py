@@ -705,6 +705,36 @@ def measurement_conflicts(evaluation: dict | None) -> list[dict]:
     return conflicts
 
 
+def _figures_disagree(seen: list[dict]) -> bool:
+    """Whether repeat readings of one file actually contradict each other.
+
+    Exact inequality called it a contradiction when two readings of the same file differed
+    by a single token. Most of what a repeat-measured store flags that way differs by a
+    token or three, which buries the occasional file whose readings really do diverge --
+    and a warning block a reader learns to skip has stopped carrying its one finding.
+
+    The band is the one the probe already uses: inside a single measurement, a spread of
+    `MIN_DETECTABLE_TOKENS` or less is what `_reproducible` calls the figure repeating. Two
+    separate measurements that land that close are the same observation twice, and the
+    method cannot resolve the remainder. Applying one rule in both places is the point --
+    a second threshold here would let the same pair of numbers be agreement within one
+    artifact and disagreement across two.
+
+    A reading that is missing its figure cannot be compared, so it is reported rather than
+    quietly dropped: the failure this guard exists to prevent is hiding a disagreement, not
+    printing one too many.
+    """
+    from .codex_probe import MIN_DETECTABLE_TOKENS
+
+    figures = [r.get("mean_tokens") for r in seen]
+    comparable = [f for f in figures if isinstance(f, (int, float))]
+    if len(comparable) != len(figures):
+        return len({str(f) for f in figures}) > 1
+    if len(comparable) < 2:
+        return False
+    return (max(comparable) - min(comparable)) > MIN_DETECTABLE_TOKENS
+
+
 def _measurement_harness(measurement: dict, header: str | None) -> str | None:
     """Which harness a measurement was taken in.
 
@@ -797,7 +827,7 @@ def _index_measurements(measurements: list[dict], key,
     # that were never adopted, two of them already disqualified.
     conflicts: list[dict] = []
     for resolved, seen in readings.items():
-        if len({r.get("mean_tokens") for r in seen}) < 2:
+        if not _figures_disagree(seen):
             continue
         chosen = out[resolved]
         others = [r for r in seen if r is not chosen]
