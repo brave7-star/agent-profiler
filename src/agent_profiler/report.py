@@ -58,10 +58,22 @@ from .score import (
     codex_skill_usage,
     sensitivity,
     unmatched_measurements,
+    measurement_conflicts,
     stack_cost,
 )
 
 REPORT_SCHEMA_VERSION = "0.8"
+
+def _short(path: str) -> str:
+    """An absolute path with the home directory written `~`.
+
+    A published report is read by whoever is handed it, and a full home path names the
+    person. The rest of this module abbreviates the same way.
+    """
+    home = str(Path.home())
+    text = str(path or "")
+    return "~" + text[len(home):] if text.startswith(home) else text
+
 
 # `_render` cannot print the report's own total before the rendering it is part of has
 # finished, so it writes this and `profile()` substitutes the real figure afterwards. The
@@ -1172,6 +1184,54 @@ def _render(data: dict) -> str:
                zh="> 测量结果靠绝对路径或服务名跟组件对应。产物如果是在另一台机器、"
                   "另一个 home 目录下生成的，或者路径被改写过，它照样能解析 —— "
                   "只是一个都对不上，本该被证实的链环会显示成从未测量。"),
+            "",
+        ]
+
+    # Beside the orphan note, because this is the other way a reader can be shown a figure
+    # whose standing they cannot check. The detector, its wiring into `score` and its tests
+    # all existed; `_render` simply never printed it, so the one command a reader actually
+    # runs showed a contested figure four times over with nothing said about the contest.
+    contested = data.get("measurement_conflicts") or []
+    if contested:
+        lines += [
+            tr(en=f"> **Note: {len(contested)} file(s) were measured more than once with "
+                  "differing results.**",
+               zh=f"> **注意：有 {len(contested)} 个文件被测过多次，结果互相不一致。**"),
+            "",
+        ]
+        for clash in contested[:6]:
+            figures = clash.get("figures") or []
+            shown = "、".join(
+                f"{f.get('mean_tokens'):,}" + ("" if f.get("sound") is not False else "（已失效）")
+                for f in figures if f.get("mean_tokens") is not None)
+            shown_en = ", ".join(
+                f"{f.get('mean_tokens'):,}" + ("" if f.get("sound") is not False else " (disqualified)")
+                for f in figures if f.get("mean_tokens") is not None)
+            # The count comes from the data: a hardcoded "two readings" described three of
+            # them in the first store this ran against.
+            how_many = clash.get("readings") or len(figures)
+            why = (tr(en="the reading carrying no disqualifying marker is used",
+                      zh="采用的是没有失效标记的那次读数")
+                   if clash.get("chosen_by") == "soundness" else
+                   tr(en=f"all {how_many} readings are of equal standing, so the last is used",
+                      zh=f"{how_many} 次读数地位相同，采用最后那次"))
+            lines.append(tr(
+                en=f"> - `{_short(clash['file'])}` ({clash.get('harness')}): "
+                   f"{shown_en} → using {clash.get('used'):,}; {why}",
+                zh=f"> - `{_short(clash['file'])}`（{clash.get('harness')}）："
+                   f"{shown} → 采用 {clash.get('used'):,}；{why}"))
+        if len(contested) > 6:
+            lines.append(tr(en=f"> - ... and {len(contested) - 6} more",
+                            zh=f"> - ...另有 {len(contested) - 6} 项"))
+        lines += [
+            ">",
+            tr(en="> A token figure holds for the build, model and serving route that "
+                  "produced it. Where one reading carries a disqualifying marker the choice "
+                  "is not a matter of order; where none does, these artifacts carry no "
+                  "timestamp, so neither can be shown to supersede the other.",
+               zh="> 一个 token 数只对产出它的那个构建、模型和服务路径成立。"
+                  "如果其中一次带了失效标记，取舍就不靠先后；如果都没有，"
+                  "这些产物不带时间戳，谁也不能说自己覆盖了谁。"),
             "",
         ]
 
@@ -2289,6 +2349,8 @@ def report_root(root: str, *, evaluation_path: str | None = None,
         # A supplied measurement that joined to nothing reads downstream exactly like one
         # nobody ran, so it is surfaced rather than silently weakening a link.
         "unmatched_measurements": orphans,
+        # Printed beside the orphan note; the detector existed and nothing read it.
+        "measurement_conflicts": measurement_conflicts(evaluation),
         "relocation_candidates": traces["observed"].get("relocation_candidates") or [],
         # What this report is about. A single-root run answers a narrower question than the
         # one the tool exists for, and its figures are a subset of the environment's — on a

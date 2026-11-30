@@ -703,6 +703,115 @@ def test_two_measurements_of_one_file_that_disagree_are_not_silently_resolved():
     assert sc.measurement_conflicts(evaluation)[0]["file"] == str(path)
 
 
+def _unsound(path, tokens, *, spread=6778):
+    """A reading carrying a disqualifying marker: it did not reproduce."""
+    return dict(_measurement(path, tokens, version="0.147.0"),
+                reproducible=False, pair_spread_tokens=spread,
+                differences=[tokens - spread // 2, tokens + spread // 2])
+
+
+def _sound(path, tokens):
+    """A reading with no disqualifying marker, including the serving route."""
+    row = _measurement(path, tokens, version="0.147.0")
+    row["measured_under"]["arms_on_own_route"] = True
+    return row
+
+
+def test_store_order_does_not_decide_which_figure_is_used():
+    """Found by running the report against a store that had accumulated three readings.
+
+    The sound reading happened to be stored last, so the output was right by luck. Swapping
+    the order of the same two artifacts turned a reproducible figure with a spread of zero
+    into "unstable, diagnose before repeating" — while the usable reading sat in the store
+    unused. A conclusion must not depend on which file name sorts last.
+    """
+    good, bad = _sound("/w/AGENTS.md", 8100), _unsound("/w/AGENTS.md", 5300)
+    for order in ([bad, good], [good, bad]):
+        index, conflicts = sc._index_measurements(order, lambda v: v, "codex")
+        chosen = index[("/w/AGENTS.md", "codex")]
+        assert chosen["mean_tokens"] == 8100, order
+        # And the figure must be costable, which is the thing the reader loses otherwise.
+        assert sc._unstable_prefix(chosen) is None
+        assert conflicts[0]["chosen_by"] == "soundness"
+
+    # An off-route reading is unsound *on that ground alone*. This fixture reproduces with
+    # a spread of zero and would pass every other check, so it is the only one that reaches
+    # the route branch: giving it `reproducible: False` as well would be stopped earlier and
+    # the branch would stay untested — the same shape of gap that left the resume path's
+    # route check dead behind an earlier marker.
+    off = _sound("/w/B.md", 9000)
+    off["measured_under"]["arms_on_own_route"] = False
+    assert off["reproducible"] is True and off["pair_spread_tokens"] == 0
+    assert "comparable arms" in (sc._unstable_prefix(off) or ""), \
+        "this fixture must be disqualified by the route and nothing else"
+    assert sc._reading_is_sound(off) is False
+    index, conflicts = sc._index_measurements(
+        [_sound("/w/B.md", 500), off], lambda v: v, "codex")
+    assert index[("/w/B.md", "codex")]["mean_tokens"] == 500
+    assert conflicts[0]["chosen_by"] == "soundness"
+
+    # Equal standing still falls back to order, which is the only ordering these artifacts
+    # support — otherwise this rule would be inventing a preference by magnitude.
+    for pair in ([_sound("/w/C.md", 100), _sound("/w/C.md", 200)],
+                 [_unsound("/w/C.md", 100), _unsound("/w/C.md", 200)]):
+        index, conflicts = sc._index_measurements(pair, lambda v: v, "codex")
+        assert index[("/w/C.md", "codex")]["mean_tokens"] == 200
+        assert conflicts[0]["chosen_by"] == "order"
+
+
+def test_one_file_measured_many_times_is_one_disagreement_naming_every_figure():
+    """Three readings produced three conflict records, two of them intermediate.
+
+    Comparing adjacent pairs reported the comparisons rather than the disagreement, so a
+    real store yielded two extra rows naming figures that were never adopted — and in that
+    store every figure in those rows was already disqualified. Collapsing to the last pair
+    instead would have dropped the first reading from the record, so the figures are
+    accumulated.
+    """
+    rows = [_unsound("/w/A.md", 9200, spread=2600), _unsound("/w/A.md", 5300),
+            _sound("/w/A.md", 8100)]
+    _, conflicts = sc._index_measurements(rows, lambda v: v, "codex")
+    assert len(conflicts) == 1
+    clash = conflicts[0]
+    assert clash["readings"] == 3
+    assert [f["mean_tokens"] for f in clash["figures"]] == [9200, 5300, 8100]
+    assert [f["sound"] for f in clash["figures"]] == [False, False, True]
+    assert clash["used"] == 8100
+
+    # Identical repeats are agreement, not a disagreement to report.
+    _, none = sc._index_measurements([_sound("/w/D.md", 500)] * 2, lambda v: v, "codex")
+    assert none == []
+
+    # Two contested files stay two records.
+    _, two = sc._index_measurements(
+        [_sound("/w/E.md", 1), _sound("/w/E.md", 2),
+         _sound("/w/F.md", 3), _sound("/w/F.md", 4)], lambda v: v, "codex")
+    assert len(two) == 2
+
+
+def test_a_skill_measured_twice_is_reported_like_an_instruction_file():
+    """The detector read only instruction measurements.
+
+    Skills are the other half of the same differencing method, paid for the same way and
+    just as able to be measured twice. The omission was invisible because the rule, the
+    detector and its tests were all written about instruction files.
+    """
+    with tempfile.TemporaryDirectory() as d:
+        skill = Path(d) / "skills" / "demo"
+        skill.mkdir(parents=True)
+        entry = skill / "SKILL.md"
+        entry.write_text("---\nname: demo\n---\n", encoding="utf-8")
+        evaluation = {"harness": "claude_code", "skill_measurements": [
+            _measurement(entry, 200), _measurement(entry, 900)]}
+        clashes = sc.measurement_conflicts(evaluation)
+        assert len(clashes) == 1, clashes
+        assert [f["mean_tokens"] for f in clashes[0]["figures"]] == [200, 900]
+        # Instruction files keep working, so this is an addition and not a swap.
+        other = {"instruction_measurements": [
+            _measurement("/w/AGENTS.md", 10), _measurement("/w/AGENTS.md", 20)]}
+        assert len(sc.measurement_conflicts(other)) == 1
+
+
 def test_one_file_measured_in_both_harnesses_is_two_facts_not_a_disagreement():
     """A real environment symlinks `AGENTS.md` to `CLAUDE.md`, so the same bytes are loaded
     by both harnesses and cost a different amount in each. The first version of the conflict

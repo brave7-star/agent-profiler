@@ -1273,6 +1273,76 @@ def test_stability_is_checked_against_whichever_weights_are_in_force():
     assert compared == {"a", "b"}, compared
 
 
+def test_a_contested_figure_is_named_in_the_text_a_reader_actually_runs():
+    """The detector, its wiring into `score` and its tests all existed — and `_render`
+    never printed it.
+
+    So `report` showed one contested figure six times over with nothing said about the
+    contest, while the warning sat in the JSON that nobody reads. Asserted through
+    `report_root` and on the rendered text, because every layer except that last one was
+    already right.
+    """
+    with _env(_trace([("mcp__s__go", {"q": "x"})]), {"s": {"command": "x"}}) as root:
+        instructions = root / "CLAUDE.md"
+        instructions.write_text("- end the title with the task id\n", encoding="utf-8")
+        measured = str(instructions.resolve())
+
+        def reading(tokens, *, sound):
+            row = {"ok": True, "file": measured, "harness": "claude_code",
+                   "loaded": "proven", "mean_tokens": tokens,
+                   "differences": [tokens, tokens], "pair_spread_tokens": 0,
+                   "reproducible": True, "loaded_evidence": "prefix moved",
+                   "measured_under": {"cli_version": "2.1.0", "model": "m"}}
+            if not sound:
+                row.update(reproducible=False, pair_spread_tokens=2600,
+                           differences=[tokens - 2000, tokens + 2000])
+            return row
+
+        cost = {"instruction_measurements": [
+            reading(5300, sound=False), reading(8100, sound=True)]}
+        data = report_root(str(root), evaluation_path=_json_file(cost))
+
+    clashes = data["measurement_conflicts"]
+    assert len(clashes) == 1, clashes
+    text = data["text"]
+    assert "8,100" in text and "5,300" in text, "both figures must be visible"
+    assert "不一致" in text
+    # The disqualified reading is marked as such, or a reader sees two figures with no way
+    # to tell why one was adopted.
+    assert "已失效" in text
+
+    # And the path is abbreviated, because a report gets handed to other people. Asserted
+    # on the helper: this fixture's root is a temp directory, so a claim about the rendered
+    # text here would pass whatever the helper did.
+    home = str(Path.home())
+    assert rp._short(f"{home}/yh/p/AGENTS.md") == "~/yh/p/AGENTS.md"
+    assert rp._short("/opt/elsewhere/AGENTS.md") == "/opt/elsewhere/AGENTS.md"
+
+
+def test_the_disagreement_wording_counts_the_readings_it_describes():
+    """A hardcoded "two readings" described three of them in the first real store."""
+    with _env(_trace([("mcp__s__go", {"q": "x"})]), {"s": {"command": "x"}}) as root:
+        instructions = root / "CLAUDE.md"
+        instructions.write_text("- end the title with the task id\n", encoding="utf-8")
+        measured = str(instructions.resolve())
+        # Three readings of equal standing, so the wording falls to the "order" branch and
+        # has to name how many it compared.
+        cost = {"instruction_measurements": [
+            {"ok": True, "file": measured, "harness": "claude_code", "loaded": "proven",
+             "mean_tokens": n, "differences": [n, n], "pair_spread_tokens": 0,
+             "reproducible": True, "loaded_evidence": "prefix moved",
+             "measured_under": {"cli_version": "2.1.0", "model": "m",
+                                "arms_on_own_route": True}}
+            for n in (100, 150, 200)]}
+        data = report_root(str(root), evaluation_path=_json_file(cost))
+
+    assert data["measurement_conflicts"][0]["readings"] == 3
+    text = data["text"]
+    assert "3 次读数" in text, [l for l in text.splitlines() if "读数" in l]
+    # The adopted figure is the last one, since nothing distinguishes them by standing.
+    assert "采用 200" in text
+
+
 def _json_file(payload):
     """An artifact on disk, for a test that supplies one through a path argument."""
     handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)

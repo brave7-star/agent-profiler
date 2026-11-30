@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from .i18n import count, tr
-from .measurement_results import prefix_rows, is_prefix_attempt
+from .measurement_results import PREFIX_KEYS, prefix_rows, is_prefix_attempt
 
 SCORE_SCHEMA_VERSION = "0.7"
 
@@ -681,6 +681,11 @@ def measurement_conflicts(evaluation: dict | None) -> list[dict]:
 
     Exposed beside `unmatched_measurements` for the same reason: a figure that quietly
     depended on which record came last is not something a reader can check.
+
+    Both prefix artifacts are read. Only instruction files were, which left skills — the
+    other half of the same differencing method, paid for the same way and just as capable
+    of being measured twice — with no conflict ever reported. The omission was invisible
+    because the rule, the detector and its tests were all about instruction files.
     """
     def key(value: str) -> str:
         try:
@@ -688,9 +693,15 @@ def measurement_conflicts(evaluation: dict | None) -> list[dict]:
         except OSError:
             return value
 
-    _, conflicts = _index_measurements(
-        (evaluation or {}).get("instruction_measurements") or [], key,
-        (evaluation or {}).get("harness"))
+    evaluation = evaluation or {}
+    conflicts: list[dict] = []
+    for name in PREFIX_KEYS:
+        # Skills are keyed by their directory, as everywhere else: two copies of one skill
+        # at different paths are two components, not one measured twice.
+        resolve = _resolved_dir if name == "skill_measurements" else key
+        _, found = _index_measurements(evaluation.get(name) or [], resolve,
+                                       evaluation.get("harness"))
+        conflicts.extend(found)
     return conflicts
 
 
@@ -726,15 +737,29 @@ def _index_measurements(measurements: list[dict], key,
     for an unchanged file, and merging the two artifacts would have shown one of them with
     nothing said about the other.
 
-    Among successful readings, precedence stays "later wins", as in the comprehension.
     An unsuccessful attempt is retained as a diagnostic alongside any usable reading.
-    Disagreement is now visible. Nothing here guesses which is right: artifacts carry no
-    timestamp, so "newer" is not recoverable from their contents, and picking the larger or
-    the smaller would be inventing a rule. Both figures are reported with what each was
-    measured under, and the reader decides whether to re-measure.
+
+    Among successful readings a **sound** one is preferred over a merely later one, and
+    "later wins" decides only between readings of equal standing. This is not a guess about
+    magnitude — picking the larger or the smaller would be inventing a rule, and nothing
+    here does that. It reads the markers the reading already carries: one that did not
+    reproduce, or whose arms ran under different builds, or whose arms were answered off
+    the route the harness asked for, is one this project refuses to cost from anyway.
+
+    Taking the later reading regardless meant store order decided the verdict. Two readings
+    of one file, the sound one stored first, produced "unstable, diagnose before repeating"
+    while a reading with a spread of zero sat in the store unused — and swapping the order
+    of the same two artifacts flipped that to a settled figure. A conclusion must not depend
+    on which file name sorts last.
+
+    Disagreement is reported either way. Preferring the sound reading settles which figure
+    is *used*; it does not settle the disagreement, and the reader still sees both with
+    what each was measured under.
     """
     out: dict[tuple, dict] = {}
-    conflicts: list[dict] = []
+    # Every successful reading per key, so a disagreement is described by all the figures
+    # that produced it rather than by whichever two happened to be compared last.
+    readings: dict[tuple, list[dict]] = {}
     for measurement in measurements:
         path = measurement.get("file")
         if not path:
@@ -757,26 +782,63 @@ def _index_measurements(measurements: list[dict], key,
                       else (previous or {}).get("attempt_diagnostic"))
         if previous and previous.get("ok") is False:
             previous = None
+        kept = measurement
         if previous is not None:
-            before, after = previous.get("mean_tokens"), measurement.get("mean_tokens")
-            if before != after:
-                conflicts.append({
-                    "file": path,
-                    "harness": _measurement_harness(measurement, header),
-                    "figures": [
-                        {"mean_tokens": before,
-                         "measured_under": previous.get("measured_under")},
-                        {"mean_tokens": after,
-                         "measured_under": measurement.get("measured_under")},
-                    ],
-                    "used": after,
-                    "reason": "the same file was measured twice with different results; the "
-                              "later artifact is used. A token figure holds for the build "
-                              "and model that produced it, and these artifacts carry no "
-                              "timestamp, so neither can be shown to supersede the other.",
-                })
-        out[resolved] = dict(measurement, attempt_diagnostic=diagnostic) if diagnostic else measurement
+            # A sound reading is not displaced by a later unsound one. Equal standing falls
+            # back to "later wins", which is the only ordering these artifacts support.
+            if _reading_is_sound(previous) and not _reading_is_sound(measurement):
+                kept = previous
+        readings.setdefault(resolved, []).append(measurement)
+        out[resolved] = dict(kept, attempt_diagnostic=diagnostic) if diagnostic else kept
+
+    # Built after the walk, so one file measured N times is one disagreement rather than
+    # N-1 of them. Appending a record per adjacent pair also reported the intermediate
+    # comparisons: three readings of one real file produced two extra rows naming figures
+    # that were never adopted, two of them already disqualified.
+    conflicts: list[dict] = []
+    for resolved, seen in readings.items():
+        if len({r.get("mean_tokens") for r in seen}) < 2:
+            continue
+        chosen = out[resolved]
+        others = [r for r in seen if r is not chosen]
+        by_standing = (_reading_is_sound(chosen)
+                       and any(not _reading_is_sound(r) for r in others))
+        conflicts.append({
+            "file": chosen.get("file"),
+            "harness": resolved[1],
+            "readings": len(seen),
+            "figures": [{"mean_tokens": r.get("mean_tokens"),
+                         "sound": _reading_is_sound(r),
+                         "measured_under": r.get("measured_under")} for r in seen],
+            "used": chosen.get("mean_tokens"),
+            "chosen_by": "soundness" if by_standing else "order",
+            "reason": f"this file was measured {len(seen)} times with differing results; "
+                      + ("the reading that carries no disqualifying marker is used, because "
+                         "the others are of a kind this project will not cost from."
+                         if by_standing else
+                         "the readings are of equal standing, so the last artifact is used. "
+                         "A token figure holds for the build and model that produced it, and "
+                         "these artifacts carry no timestamp, so none can be shown to "
+                         "supersede another."),
+        })
     return out, conflicts
+
+
+def _reading_is_sound(measurement: dict) -> bool:
+    """Whether a numeric reading carries no marker that already disqualifies it.
+
+    Exactly `_unstable_prefix`, deliberately. A second definition of "unstable" here would
+    drift from the one deciding whether a figure may be costed from at all, and the two
+    disagreeing is worse than either rule alone — which this very function demonstrated: it
+    re-checked the serving route that `_unstable_prefix` already checks, so the extra clause
+    was unreachable. A mutation that deleted it changed no behaviour, which is how it was
+    found.
+
+    Kept as a named function rather than inlined, because the question being asked here —
+    *may this reading win a disagreement?* — is not the question `_unstable_prefix` is named
+    for, even though today the answer is the same. The name is the documentation.
+    """
+    return _unstable_prefix(measurement) is None
 
 
 def _instruction_label(path: str) -> str:
