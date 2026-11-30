@@ -371,7 +371,8 @@ def test_caveats_are_generated_from_the_data():
         joined = " ".join(data["unanswerable"])
         assert "没有任何组件的「有用」得到证明" in joined
         # A skill never explicitly invoked must be described as unproven, not as unused.
-        assert "不能当事实" in joined
+        # Asserted on the substance so a plain-language rewrite is not a false regression.
+        assert "说不得" in joined or "不能当事实" in joined
 
 
 # -- the always-on list: the only actionable output that does not need `useful` -----------
@@ -766,7 +767,10 @@ def test_the_coverage_gap_survives_the_redesign_in_one_line():
     with _env(_trace(["Read"]), {"s": {"command": "x"}}) as root:
         data = report_root(str(root))
     section = data["text"].split("## 发现了什么")[1].split("\n## ")[0]
-    assert "给不出" in section and "不是说它们没问题" in section
+    # The substance the line has to carry: that the verdict is absent, and that absence is
+    # not a clean bill of health. Either wording of each is accepted.
+    assert "给不出" in section or "说不出" in section
+    assert "不是说它们没问题" in section or "没问题」" in section
 
 
 def test_the_first_screen_is_capped_and_says_what_it_held_back():
@@ -1117,9 +1121,11 @@ def test_a_cumulative_shared_total_is_never_shown_as_a_per_request_cost():
                 if "skill 列表" in l["label"])
     assert "7,000" in line["value"], line["value"]
     assert "70,000" in line["detail"] and "累计" in line["detail"]
-    # A shared block must say it is shared and must not be divided among its members.
+    # A shared block must say it is shared and must say it is not divided among its
+    # members. The substance, not one phrasing: pinning the sentence makes a plain-language
+    # rewrite look like a regression, which teaches the next reader to edit the test.
     assert "共享" in line["label"]
-    assert "没有按 skill 拆分" in line["detail"]
+    assert "摊" in line["detail"] or "拆分" in line["detail"]
 
 
 def test_the_codex_listing_cost_states_how_little_of_the_corpus_carries_it():
@@ -1609,7 +1615,11 @@ def test_carried_rows_are_never_summed_into_one_total():
     ]
     text = "\n".join(rp._render_carried(rows))
     assert f"{350000 + 340000:,}" not in text
-    assert "不可相加" in text or "not summed" in text
+    # The substance, not one phrasing of it: the prose has to tell the reader not to add
+    # the rows *and* say why. Pinning the exact sentence makes every plain-language rewrite
+    # look like a regression, which teaches the next reader to edit the test instead.
+    assert "加起来" in text or "not summed" in text or "adding those" in text
+    assert "两遍" in text or "twice" in text
     # The two rows have to be distinguishable, or the reader sees one row printed twice.
     assert ".claude/skills" in text and ".agents/skills" in text
     # The bound is marked where the number is, not only in the prose.
@@ -1760,6 +1770,49 @@ def test_a_single_directory_report_says_its_figures_are_a_subset():
 def test_the_standing_block_is_absent_when_there_is_nothing_to_say():
     assert rp._standing_lines({}) == []
     assert rp._standing_lines({"dimensions": []}) == []
+
+
+def test_a_multi_paragraph_limitation_stays_inside_its_own_bullet():
+    """Plain-language rewrites split dense items into paragraphs and nested lists.
+
+    A continuation line at column zero leaves the list, so the nested bullets render as
+    siblings of the outer items and a reader cannot tell which ones belong to the item
+    above. The rewrite then reads better line by line while saying something different as
+    a whole, which is the worse of the two failures.
+
+    Indenting at the seam is what makes this hold for items written later, so the guard is
+    on the seam rather than on one hand-indented string.
+    """
+    item = "head\n\nbody paragraph\n\n- nested one\n- nested two"
+    out = rp._bullet(item)
+    lines = out.split("\n")
+    assert lines[0] == "- head"
+    # Blank separators stay blank: an indented blank line is trailing whitespace.
+    assert lines[1] == ""
+    assert lines[2] == "  body paragraph"
+    assert [l for l in lines if l.strip().startswith("- nested")] == \
+        ["  - nested one", "  - nested two"]
+    # A single-line item is untouched, so this is not a change to every other bullet.
+    assert rp._bullet("plain") == "- plain"
+
+
+def test_the_limitations_section_nests_what_belongs_to_one_item():
+    """The seam, not just the helper.
+
+    Reading the helper's own test green while the call site still interpolates
+    `f"- {item}"` is the shape that has bitten this project twice: a guard that passes
+    because nothing routes through it. So a multi-paragraph item is put where the renderer
+    will find it, and the rendered text is what gets asserted.
+    """
+    with _env(_trace()) as root:
+        data = report_root(str(root))
+    data["unanswerable"] = ["head of the item\n\nsecond paragraph\n\n- nested bullet"]
+    rendered = rp._render(data)
+    assert "- head of the item" in rendered
+    assert "  second paragraph" in rendered
+    # The nested bullet must be indented, or it reads as another limitation of its own.
+    assert "  - nested bullet" in rendered
+    assert "\n- nested bullet" not in rendered
 
 
 def main():

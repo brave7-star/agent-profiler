@@ -64,6 +64,21 @@ from .score import (
 
 REPORT_SCHEMA_VERSION = "0.8"
 
+def _bullet(item: str, indent: str = "  ") -> str:
+    """One list item, with any continuation indented to stay inside it.
+
+    Breaking a dense item into paragraphs and a nested list is what makes it readable, but
+    a continuation line at column zero leaves the list. The nested bullets then render as
+    siblings of the outer items and a reader cannot tell which ones belong to the item
+    above -- the rewrite reads better line by line and says something different as a whole.
+
+    Indenting at the seam rather than inside each string keeps that right for items written
+    later, which is where a hand-indented convention goes wrong.
+    """
+    first, *rest = item.split("\n")
+    return "\n".join([f"- {first}"] + [indent + line if line else line for line in rest])
+
+
 def _short(path: str) -> str:
     """An absolute path with the home directory written `~`.
 
@@ -395,10 +410,10 @@ def _cost_lines(traces: dict, evaluation: dict | None,
                    f"one shared block covering every skill in the listing and is not "
                    f"divided per skill, because dividing it would invent an attribution. "
                    f"Reported in characters rather than tokens: no tokenizer runs here",
-                zh=f"从 attachment 记录直接读出，免费。{sessions} 个会话累计 "
-                   f"{listing_chars:,} 字符，上面那个是平均值 —— 累计数不是单次成本。"
-                   "这是一整块共享上下文，覆盖列表里的所有 skill，没有按 skill 拆分，"
-                   "拆就等于凭空造一个归因。报的是字符数而不是 token，这里没有跑分词器"),
+                zh=f"从 attachment 记录里直接读的，不花钱。{sessions} 个会话加起来 "
+                   f"{listing_chars:,} 字符，上面那个是平均数 —— 别把累计数当成单次开销。"
+                   "这是一整块，列表里所有 skill 共用，没法摊到每个 skill 头上（硬摊就是"
+                   "编数字）。这里报的是字符数不是 token，因为没跑分词器"),
         })
 
     if shared and shared.get("skill_listing_tokens"):
@@ -420,11 +435,11 @@ def _cost_lines(traces: dict, evaluation: dict | None,
                    f"{shared['sessions_carrying_record']} of "
                    f"{shared['sessions_scanned']} Codex sessions carry this record, so it "
                    f"describes those sessions rather than the whole history",
-                zh=f"宿主程序自己量好记在 state.host_skills.usage 里的，免费且精确，"
-                   f"覆盖 {covered} 个 skill；同样是共享的一块，不按 skill 拆分。"
-                   f"注意：{shared['sessions_scanned']} 个 Codex 会话里只有 "
+                zh=f"这个数是宿主程序自己量好写在 state.host_skills.usage 里的，"
+                   f"不花钱而且准，覆盖 {covered} 个 skill；也是一整块共用的，不摊到单个。"
+                   f"但要注意：{shared['sessions_scanned']} 个 Codex 会话里只有 "
                    f"{shared['sessions_carrying_record']} 个带这条记录，"
-                   f"所以它描述的是这几个会话，不是全部历史"),
+                   f"所以它说的是这几个会话的情况，不是全部历史"),
         })
 
     for component in components or []:
@@ -552,8 +567,9 @@ def _unanswerable(components: list[dict], link_coverage: dict) -> list[str]:
         copies_en = (f" One of them ({', '.join(ambiguous)}) is installed in copies that "
                      f"differ, and which one the harness loaded is not recorded, so a result "
                      f"would be about the copy that was injected." if ambiguous else "")
-        copies_zh = (f"不过 {'、'.join(ambiguous)} 装了内容不同的多份，而哪一份被加载没有记录，"
-                     f"所以测出来的结论只属于被注入的那一份。" if ambiguous else "")
+        copies_zh = (f"注意 {'、'.join(ambiguous)} 装了好几份、内容还不一样，"
+                     f"而系统没记是哪份在用，所以测出来的结论只能算被塞进去的那一份的。"
+                     if ambiguous else "")
         out.append(tr(
             en=f"**Usefulness is proven for {len(proven_names)} only, and in a narrow "
                f"sense** ({', '.join(proven_names)}). What is proven is that without this "
@@ -573,20 +589,20 @@ def _unanswerable(components: list[dict], link_coverage: dict) -> list[str]:
                f"reason is on disk rather than in the schedule: {split_en}. That second "
                f"group is not unfinished work — nothing this tool can run would change it, "
                f"so a reader who treats it as a to-do spends money for no answer.",
-            zh=f"**「有用」只证明了 {len(proven_names)} 个，而且是窄义的**"
-               f"（{'、'.join(proven_names)}）。"
-               "证明的是「不给这个文件，agent 就不按你写的规范做；给了就按」—— 这是行为上的"
-               "因果，用机器可校验的检查判定，没有让模型当裁判。但它不等于「这些规范值得遵守」："
-               "标准是这个文件自己定的，而那是你写的。"
-               f"剩下 {useful['unproven']} 个未证明，但原因不是同一个。"
-               f"其中 {totals['measurable']} 个自己写了机器能判定的规则，可以照同样的方式测"
-               " —— 实验臂是验证过的：MCP 能只加载指定 server（`--strict-mcp-config`），"
-               "skill 能只加载指定一个（`--setting-sources \"\"` 清掉用户 skill，"
-               f"`--plugin-dir` 加回一个，已用 nonce 确认）。{copies_zh}"
-               f"另外 {totals['not_measurable']} 个用这里的任何方法都测不了，"
-               f"而原因写在磁盘上、不在排期上：{split_zh}。"
-               "后一组不是没干完的活 —— 这个工具能跑的任何测量都改不了它，"
-               "把它当待办去花钱，买不到答案。"))
+            zh=f"**「有用」只证明了 {len(proven_names)} 个，而且证明的范围很窄**"
+               f"（{'、'.join(proven_names)}）。\n\n"
+               "证到的就是这一件事：不给这个文件，agent 就不照你写的规矩做；给了就照做。"
+               "这是行为上的因果，用能自动核对的检查判出来的，没让任何模型当裁判。\n\n"
+               "但它**不等于**「你这些规矩值得遵守」。因为标准就是这个文件自己定的，"
+               "而那是你写的。\n\n"
+               f"剩下 {useful['unproven']} 个没证明。原因分两种，别混着看：\n\n"
+               f"- **{totals['measurable']} 个是能测的**：它们自己写了机器能判定的规则，"
+               "方法也是现成的（MCP 可以只开指定的 server，用 `--strict-mcp-config`；"
+               "skill 可以只开一个，用 `--setting-sources \"\"` 清掉你自己的，"
+               f"再用 `--plugin-dir` 加回来一个 —— 拿 nonce 验过了）。{copies_zh}\n"
+               f"- **{totals['not_measurable']} 个怎么都测不了**，原因写在磁盘上，"
+               f"不是没排上期：{split_zh}。这一组别当待办 —— 这个工具能跑的任何测量"
+               "都改不了它，花钱也买不到答案。"))
     unrecordable = sorted({
         c["kind"] for c in components
         if c["links"]["loaded"]["blocker"] == NO_EVENT_EMITTED
@@ -618,10 +634,11 @@ def _unanswerable(components: list[dict], link_coverage: dict) -> list[str]:
                f"({', '.join(partial_used[:4])}{' and more' if more else ''}). An explicit "
                f"call is recorded, so use is hard evidence; but loading by description "
                f"match leaves no record, so zero calls does not mean it did nothing.",
-            zh=f"**{len(partial_used)} 个 skill 的「没用过」不能当事实**"
+            zh=f"**有 {len(partial_used)} 个 skill，「没用过」这话说不得**"
                f"（{'、'.join(partial_used[:4])}{' 等' if more else ''}）。"
-               "显式调用有记录，所以用过是硬证据；但描述匹配自动载入不留记录，"
-               "所以零次调用不等于没起作用。"))
+               "你点名叫它，这有记录，所以「用过」是实的。"
+               "但它靠描述被自动捞进来的时候不留任何记录 —— "
+               "所以 0 次调用，不代表它没起过作用。"))
     untraced = [c["name"] for c in components
                 if c["links"]["used"]["blocker"] == "harness_not_traced"]
     if untraced:
@@ -837,10 +854,10 @@ def _duplicate_lines(diverged: list[dict]) -> list[str]:
                    "differ; and which one was loaded **cannot be recovered** (a call "
                    "records the name, not the path). Together: you cannot be sure which "
                    "version is in effect.",
-                zh="这一节跟「值不值得装」无关，所以不需要「有用」那一环就能说。"
-                   "宿主程序对每个名字只列一次，也就是只加载其中一份；两份内容不同；"
-                   "而哪一份被加载**查不出来**（调用记录只有名字，没有路径）。"
-                   "合起来就是：你不能确定自己现在生效的是哪个版本。"), ""]
+                zh="这一节和「这东西值不值得装」没关系，所以不用等「有用」那一环测出来。\n\n"
+                   "事情是这样的：同一个名字只会被加载一份，但你装的几份内容不一样，"
+                   "而且**没法查出来用的是哪一份**（调用记录只写名字，不写路径）。\n\n"
+                   "结果就是：你不知道自己现在跑的是哪个版本。"), ""]
     for item in diverged:
         if item["days_apart"]:
             how = tr(en=f"**{count(item['days_apart'], 'day')} apart**",
@@ -961,10 +978,10 @@ def _always_on_lines(rows: list[dict], sessions: int) -> list[str]:
                    f"facts, and "
                    f"together they still do not amount to a recommendation — that judgment "
                    f"is yours, because only you know why you installed it.",
-                zh="这一节只说两件事：**它每次请求占多少 token**（实测），"
-                   f"以及**你在 {sessions} 个会话里显式叫过它几次**（数出来的）。"
-                   "两件都是硬的，合起来仍然不构成一条处置建议 —— "
-                   "判断得你来做，因为只有你知道当初为什么装它。"), ""]
+                zh="这一节只说两件事：**它每次请求吃掉多少 token**（实测的），"
+                   f"和**你在这 {sessions} 个会话里点过它几次名**（数出来的）。\n\n"
+                   "两个数都是硬的，但它们**加起来也不是一条建议**。"
+                   "留不留得你自己定 —— 只有你知道当初为什么装它。"), ""]
     for row in rows:
         calls = row["calls"]
         if calls == 0:
@@ -1028,8 +1045,8 @@ def _verdict_lines(verdicts: list[dict], profile: str, weights: dict | None = No
                f'{{"profiles": {{"mine": {{"weights": '
                f'{{"cost": 0.6, "used": 0.3, "useful": 0.1}}}}}}}}\n'
                f"```",
-            zh=f"这组权重是本工具的假设，不是你给的偏好。想用你自己的，把它放在根目录的 "
-               f"`{PREFERENCES_FILENAME}` 里，或者用 `--preferences FILE` 传进来：\n"
+            zh=f"**这组权重是工具自己假设的，不是你告诉它的。** 想换成你自己的，"
+               f"在根目录放一个 `{PREFERENCES_FILENAME}`，或者用 `--preferences FILE` 指过去：\n"
                f"```json\n"
                f'{{"profiles": {{"mine": {{"weights": '
                f'{{"cost": 0.6, "used": 0.3, "useful": 0.1}}}}}}}}\n'
@@ -1168,9 +1185,9 @@ def _render(data: dict) -> str:
             en=f"Cost figures come from {count(len(source.get('sources') or []), 'measurement')}"
                f" kept from earlier runs (`{source.get('store')}`), not from anything measured "
                f"just now. Nothing here spent a token.",
-            zh=f"成本数字来自以前测过、留存下来的 "
-               f"{len(source.get('sources') or [])} 份测量（`{source.get('store')}`），"
-               f"不是这次新测的。本次运行没有花任何 token。"), ""]
+            zh=f"下面的成本数字是以前测好存下来的，一共 "
+               f"{len(source.get('sources') or [])} 份（放在 `{source.get('store')}`），"
+               f"这次没有重测。**所以这次运行一个 token 都没花。**"), ""]
     if source.get("attempt_sources"):
         lines += [tr(
             en=f"Also retained: {len(source['attempt_sources'])} artifact(s) recording "
@@ -1439,7 +1456,7 @@ def _render(data: dict) -> str:
     lines += ["", tr(en="## What this report cannot answer",
                      zh="## 这份报告回答不了什么"), ""]
     for item in data["unanswerable"]:
-        lines.append(f"- {item}")
+        lines.append(_bullet(item))
     if data["blind_spots"]:
         lines += ["", tr(en="Recording blind spots established by re-testing, not guessed:",
                          zh="已经查实的记录盲区（复验过，不是猜的）："), ""]
@@ -1640,9 +1657,9 @@ def _reliability_lines(rows: list[dict]) -> list[str]:
                     "MCP calls inside the body of the programs it runs, where there is no "
                     "per-call result record, so a server used only on the Codex side shows "
                     "0 here — that is invisibility, not an absence of calls.*",
-                 zh="*只统计宿主程序当成工具调用发出去的那些。Codex 把 MCP 调用写在它运行的"
-                    "程序正文里，那里没有逐次的结果记录，所以只在 Codex 侧用的 server "
-                    "在这张表里会是 0 次 —— 那是看不到，不是真的一次都没调用。*"), ""]
+                 zh="*这里只数宿主程序正式发出去的工具调用。Codex 不一样，它把 MCP 调用写在"
+                    "自己跑的程序里，那里没有一次一条的结果记录。所以只在 Codex 那边用的 "
+                    "server，这张表里会显示 0 次 —— 是看不见，不是真没调过。*"), ""]
     return lines
 
 
@@ -1950,9 +1967,10 @@ def _finding_lines(findings: list[dict], data: dict) -> list[str]:
            "say whether they are worth their keep** — not that they are fine, but that it "
            "was not measured. What is missing is not the experiment but a task whose success "
            "a machine can judge. See the coverage below.",
-        zh=f"除此之外，{total} 个组件里有 {total - scorable} 个这份报告**给不出"
-           "「值不值」的判断** —— 不是说它们没问题，是没测出来。"
-           "缺的不是实验手段，是一个成败能用机器判定的任务。详情见下面的覆盖情况。"), ""]
+        zh=f"剩下的 {total - scorable} 个（一共 {total} 个），这份报告**说不出它们值不值**。"
+           "注意不是「它们没问题」，是**没测过**。\n\n"
+           "差的也不是实验手段 —— 实验手段有。差的是一个「做成了没做成，机器能自己判」的"
+           "任务。下面的覆盖情况那一节会说得更细。"), ""]
     return lines
 
 
@@ -2014,8 +2032,8 @@ def _standing(data: dict) -> dict:
                 en="a floor, so the real share is higher: components with no measured rate "
                    "contribute nothing to the numerator. It also says nothing about whether "
                    "the tokens were worth spending",
-                zh="这是下限，真实占比只会更高：没测出速率的组件对分子贡献为 0。"
-                   "它也完全不说这些 token 花得值不值"),
+                zh="这是个下限，真实占比只会比它高 —— 没测出速率的组件在分子里按 0 算。"
+                   "另外它完全不说这些 token 花得值不值"),
         })
 
     diverged = data.get("diverged_duplicates") or []
@@ -2057,8 +2075,8 @@ def _standing(data: dict) -> dict:
             en="zero invocations is not evidence of zero effect: a component matched by "
                "description enters context with no record at all, so this cannot "
                "distinguish \"never had an effect\" from \"had one without being named\"",
-            zh="0 次调用不等于 0 影响：靠描述匹配进上下文不留任何记录，所以这个数分不清"
-               "「从没起过作用」和「起了作用但没被点名」"),
+            zh="叫 0 次，不代表它没起作用 —— 组件靠描述被自动捞进上下文的时候一点记录都"
+               "不留，所以这个数分不清「它从没起过作用」和「它起了作用，只是没被点名」"),
         "components": [c["name"] for c in idle],
     })
     return out
@@ -2093,8 +2111,9 @@ def _standing_lines(standing: dict) -> list[str]:
         en="Each row is judged on its own terms and they are **not** combined: a share and "
            "two counts have no common unit, and merging them would need a weighting nobody "
            "supplied. Every row's own limits:",
-        zh="每一行都按自己的标准判断，而且**不合成一个总分**：一个占比和两个计数没有共同单位，"
-           "合起来需要一组没人给过的权重。每一行各自的边界："), ""]
+        zh="三行各算各的，**故意不合成一个总分**。因为一个百分比和两个「几个」没有共同单位，"
+           "硬要合起来，就得先有人说哪个更重要 —— 这个没人说过。\n\n"
+           "每一行各自的边界："), ""]
     for d in dimensions:
         lines.append(f"- **{d['label']}** — {d['limit']}")
     return lines + [""]
@@ -2232,14 +2251,16 @@ def _render_carried(rows: list[dict]) -> list[str]:
            "appears twice with the same prefix, and adding those would count it twice."
            + (f" A `≥` row is carried by {', '.join(excluded)} traffic as well, at a rate "
               "nobody has measured." if excluded else ""),
-        zh="速率乘请求数，两边都是实测。**项目**级的文件乘的是那个项目目录下记录到的请求数，"
-           "不是全环境总数：用总数会把一个项目的规范算到有史以来每一次请求上，还会让这张表里"
-           "最重的一行变成一个从没被载入过的文件。带 `↳` 的行是上一行的补充说明，不是组件。"
-           "请求数是本语料的模型响应数，已剔除本工具自己的"
-           "探针会话，并由两个独立遍历器互校。各行**不可相加**：同一个 skill 装在两个"
-           "位置就出现两次，加起来等于把同一段前缀算两遍。"
-           + (f" 带 `≥` 的行还会被 {'、'.join(excluded)} 的流量搬运，那边的速率没人测过。"
-              if excluded else "")), ""]
+        zh="这一列怎么来的：每次请求多少 token，乘上真的发生过多少次请求。两个数都是实测。\n\n"
+           "几件要留意的事：\n\n"
+           "- 项目里的文件，只乘那个项目下的请求数。要是乘全环境的总数，就等于把一个项目的"
+           "规矩算到你有史以来每一次请求上 —— 那样这张表最重的一行会变成一个根本没载入过的文件。\n"
+           "- `↳` 开头的行是上一行的注脚，不是另一个组件。\n"
+           "- 请求数已经把本工具自己的探针会话剔掉了，而且用两套独立的遍历器对过账。\n"
+           "- **别把这些行加起来。** 同一个 skill 装在两个地方就会出现两次，"
+           "加起来就是同一段内容算了两遍。"
+           + (f"\n- 带 `≥` 的行，{'、'.join(excluded)} 那边也在搬它，但那边每次多少 token "
+              "没人测过，所以只能写「至少」。" if excluded else "")), ""]
     lines += [tr(
         en="What these tokens cost in money is not stated: that needs a price per token, "
            "which depends on the model and the cache state of each request, and this tool "
