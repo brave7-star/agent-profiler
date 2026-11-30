@@ -279,6 +279,13 @@ this invocation's spending. Compliance `probes_attempted` still counts arm outco
 retry, so use `llm_calls` for the invocation count. A skill with no scorable rule is skipped
 before even its presence check.
 
+Prefix attempts from `measure-instructions` and `measure-skills` are also saved separately
+as diagnostics. Reports distinguish an unmeasured component, an unsuccessful attempt and
+an inconclusive result. Attempts do not count as cost readings, do not erase another usable
+reading, and are not offered as missing measurements to repeat automatically. An explicit
+`--resume` still retries an unsuccessful attempt because it has no usable reading to reuse.
+Existing command outputs with failed pairs in `skipped` can be supplied with `--evaluation`.
+
 ### Overriding what it uses
 
 ```bash
@@ -375,7 +382,7 @@ while the bytecode ran another.
 for f in tests/test_*.py; do PYTHONPATH=src python3 -B "$f"; done
 ```
 
-530 regression tests, each pinned to a defect or a format property observed in a real run
+540 regression tests, each pinned to a defect or a format property observed in a real run
 rather than to a hypothetical. No test spends a token.
 
 ## Format notes

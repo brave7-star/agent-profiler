@@ -36,6 +36,8 @@ import os
 import time
 from pathlib import Path
 
+from .measurement_results import PREFIX_KEYS, prefix_attempts, is_prefix_attempt
+
 # The merge keys scoring already understands. A stored run that carries none of these holds
 # no measurement, so it contributes nothing and is not an error either.
 COST_KEYS = ("instruction_measurements", "skill_measurements", "evaluations")
@@ -74,7 +76,7 @@ def _is_measurement(row: object) -> bool:
             and not row.get("abandoned")
             and (row.get("probes_attempted") or 0) > (row.get("probes_failed") or 0)):
         return True
-    # A probe that failed is reported, never stored as a reading.
+    # A probe that failed is retained separately as a diagnostic, never as a reading.
     return row.get("ok") is not False
 
 
@@ -106,15 +108,21 @@ def store_dir() -> Path:
 
 
 def remember(data: dict, *, stage: str) -> Path | None:
-    """Keep a measurement artifact, returning where it went.
+    """Keep readings and prefix-attempt diagnostics separately, returning where they went.
 
     Failure is reported as `None` rather than raised: the measurement has already been paid
     for and printed, and losing the copy is worse than losing the run. A read-only or absent
     state directory is the ordinary case on a locked-down machine.
     """
-    if not any(any(_is_measurement(row) for row in (data.get(key) or []))
+    attempts = prefix_attempts(data)
+    if not attempts and not any(any(_is_measurement(row) for row in (data.get(key) or []))
                for key in MEASUREMENT_KEYS):
         return None
+    if attempts:
+        data = dict(data, measurement_attempts=attempts)
+        for key in PREFIX_KEYS:
+            if key in data:
+                data[key] = [r for r in data[key] if not is_prefix_attempt(r)]
     directory = store_dir()
     # The stage says what produced it and the stamp orders it. The suffix is found by
     # probing rather than taken from the clock or the pid: a second-resolution stamp plus a
@@ -141,7 +149,7 @@ def remember(data: dict, *, stage: str) -> Path | None:
 
 
 def stored(directory: Path | None = None, *, keys: tuple = COST_KEYS) -> dict | None:
-    """Every measurement kept so far, merged into one artifact, or None if there are none.
+    """Kept readings and diagnostics, merged without counting attempts as reading sources.
 
     `keys` selects which link's measurements to return, because the two artifacts are read
     back through different arguments: cost through `--evaluation`, usefulness through
@@ -160,6 +168,8 @@ def stored(directory: Path | None = None, *, keys: tuple = COST_KEYS) -> dict | 
         return None
     merged: dict = {key: [] for key in keys}
     sources: list[str] = []
+    attempts: list[dict] = []
+    attempt_sources: list[str] = []
     unreadable: list[str] = []
     for path in sorted(directory.glob("*.json")):
         try:
@@ -178,7 +188,11 @@ def stored(directory: Path | None = None, *, keys: tuple = COST_KEYS) -> dict | 
                 found = True
         if found:
             sources.append(path.name)
-    if not sources:
+        diagnostics = prefix_attempts(data, keys)
+        if diagnostics:
+            attempts.extend(diagnostics)
+            attempt_sources.append(path.name)
+    if not sources and not attempts:
         return {"unreadable": unreadable, "from_store": True, "sources": []} \
             if unreadable else None
     return {
@@ -189,6 +203,8 @@ def stored(directory: Path | None = None, *, keys: tuple = COST_KEYS) -> dict | 
         "from_store": True,
         "store": str(directory),
         "sources": sources,
+        "measurement_attempts": attempts,
+        "attempt_sources": attempt_sources,
         "unreadable": unreadable,
         **{key: rows for key, rows in merged.items() if rows},
     }

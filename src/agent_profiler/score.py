@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 from .i18n import count, tr
+from .measurement_results import prefix_rows, is_prefix_attempt
 
 SCORE_SCHEMA_VERSION = "0.7"
 
@@ -262,9 +263,10 @@ def build_chain(*, scan: dict, traces: dict, evaluation: dict | None = None,
     # Skill measurements are keyed by installed path, not by name. A name installed twice
     # with diverging content is two files with two figures, and by-name keying would hand
     # one component the other copy's number.
-    measured_skills = {_resolved_dir(m["file"]): m
-                       for m in (evaluation or {}).get("skill_measurements") or []
-                       if m.get("ok")}
+    skill_index, _ = _index_measurements(
+        prefix_rows(evaluation, "skill_measurements"), _resolved_dir, "claude_code")
+    measured_skills = {path: m for (path, harness), m in skill_index.items()
+                       if harness == "claude_code"}
     # A second byte-identical copy is deliberately not measured — it would buy the same
     # number twice — but it is the same bytes, so it carries the same figure with the
     # measured copy named. Resolved from the artifact's own `identical_to`, not inferred.
@@ -273,7 +275,7 @@ def build_chain(*, scan: dict, traces: dict, evaluation: dict | None = None,
         # recorded by whichever command wrote the artifact, not by the scan.
         source = measured_skills.get(_resolve(entry.get("identical_to")) or "")
         key = _resolve(entry.get("path"))
-        if source and key and key not in measured_skills:
+        if source and source.get("ok") and key and key not in measured_skills:
             measured_skills[key] = dict(source, measured_on=source["file"])
 
     # Compliance measurements, keyed the same way so an entity and an instruction file join
@@ -724,8 +726,9 @@ def _index_measurements(measurements: list[dict], key,
     for an unchanged file, and merging the two artifacts would have shown one of them with
     nothing said about the other.
 
-    Precedence stays "later wins", which is what the comprehension already did — the change
-    is that it is now visible. Nothing here guesses which is right: artifacts carry no
+    Among successful readings, precedence stays "later wins", as in the comprehension.
+    An unsuccessful attempt is retained as a diagnostic alongside any usable reading.
+    Disagreement is now visible. Nothing here guesses which is right: artifacts carry no
     timestamp, so "newer" is not recoverable from their contents, and picking the larger or
     the smaller would be inventing a rule. Both figures are reported with what each was
     measured under, and the reader decides whether to re-measure.
@@ -743,6 +746,17 @@ def _index_measurements(measurements: list[dict], key,
         # overwritten by the Claude one. Two harnesses reading the same bytes is two facts.
         resolved = (key(path), _measurement_harness(measurement, header))
         previous = out.get(resolved)
+        if measurement.get("ok") is False:
+            # An unsuccessful attempt is a diagnostic, not a competing numeric reading.
+            if previous and previous.get("ok"):
+                out[resolved] = dict(previous, attempt_diagnostic=measurement)
+            else:
+                out[resolved] = measurement
+            continue
+        diagnostic = (previous if previous and previous.get("ok") is False
+                      else (previous or {}).get("attempt_diagnostic"))
+        if previous and previous.get("ok") is False:
+            previous = None
         if previous is not None:
             before, after = previous.get("mean_tokens"), measurement.get("mean_tokens")
             if before != after:
@@ -761,7 +775,7 @@ def _index_measurements(measurements: list[dict], key,
                               "and model that produced it, and these artifacts carry no "
                               "timestamp, so neither can be shown to supersede the other.",
                 })
-        out[resolved] = measurement
+        out[resolved] = dict(measurement, attempt_diagnostic=diagnostic) if diagnostic else measurement
     return out, conflicts
 
 
@@ -819,7 +833,22 @@ def _unstable_prefix(measurement: dict | None) -> str | None:
                 "their mean is not a reliable per-request cost")
     if (measurement.get("measured_under") or {}).get("mixed"):
         return "the probe arms ran under different builds or models; their prefixes are not comparable"
+    under = measurement.get("measured_under") or {}
+    if (under.get("arms_on_own_route") is False or under.get("arms_served_alike") is False
+            or measurement.get("blocker") == "ARMS_NOT_SERVED_ALIKE"):
+        return "the probe replies did not establish comparable arms; their difference is not a usable prefix cost"
     return None
+
+
+def _prefix_attempt_link(measurement: dict | None) -> dict | None:
+    if not is_prefix_attempt(measurement):
+        return None
+    status = "measurement_inconclusive" if measurement.get("inconclusive") else "measurement_failed"
+    reasons = sorted({str(p["error"]) for p in measurement.get("pairs") or [] if p.get("error")})
+    reason = measurement.get("reason") or "; ".join(reasons) or "the probe returned no usable prefix estimate"
+    link = _unproven(reason, status)
+    link["attempt_status"] = status
+    return link
 
 
 def _instruction_components(scan: dict, traces: dict, evaluation: dict | None,
@@ -837,7 +866,7 @@ def _instruction_components(scan: dict, traces: dict, evaluation: dict | None,
             return value
 
     measured, conflicts = _index_measurements(
-        (evaluation or {}).get("instruction_measurements") or [], _key,
+        prefix_rows(evaluation, "instruction_measurements"), _key,
         (evaluation or {}).get("harness"))
     conflict_by_path = {(_key(c["file"]), c.get("harness")): c for c in conflicts}
     useful_measured = {_key(m["file"]): m
@@ -857,6 +886,7 @@ def _instruction_components(scan: dict, traces: dict, evaluation: dict | None,
         # be overwritten by the Claude one.
         measurement = measured.get((_key(path), harness))
         unstable = _unstable_prefix(measurement)
+        attempt = _prefix_attempt_link(measurement)
 
         if record:
             loaded = _link(PROVEN,
@@ -866,11 +896,13 @@ def _instruction_components(scan: dict, traces: dict, evaluation: dict | None,
                            strength="observed", value=record["loads"])
         elif unstable:
             loaded = _unproven(unstable, "unstable_measurement")
-        elif measurement and measurement.get("loaded") == "proven":
+        elif measurement and measurement.get("ok") and measurement.get("loaded") == "proven":
             # No record exists for Codex instructions; a measured prefix difference is the
             # evidence instead, which is why this link is provable at all.
             loaded = _link(PROVEN, evidence=measurement["loaded_evidence"],
                            strength="observed", value=measurement["mean_tokens"])
+        elif attempt:
+            loaded = dict(attempt)
         elif not sessions and not measurement:
             loaded = _unproven("no transcript was collected and no measurement was run",
                                NO_TRACES_COLLECTED)
@@ -902,6 +934,10 @@ def _instruction_components(scan: dict, traces: dict, evaluation: dict | None,
                          value=measurement["mean_tokens"], unit="tokens_per_request")
             if conflict:
                 cost["conflict"] = conflict
+            if measurement.get("attempt_diagnostic"):
+                cost["attempt_diagnostic"] = _prefix_attempt_link(measurement["attempt_diagnostic"])
+        elif attempt:
+            cost = attempt
         else:
             cost = _unproven("prefix cost not measured for this file", NOT_MEASURED)
 
@@ -1045,7 +1081,10 @@ def _entity_cost(kind: str, path: str | None, measured_skills: dict[str, dict]) 
     unstable = _unstable_prefix(measurement)
     if unstable:
         return _unproven(unstable, "unstable_measurement")
-    if measurement:
+    attempt = _prefix_attempt_link(measurement)
+    if attempt:
+        return attempt
+    if measurement and measurement.get("ok"):
         caveats = "through the plugin channel, against the measurement's own baseline"
         if measurement.get("measured_on"):
             caveats += f"; measured on the byte-identical copy at {measurement['measured_on']}"
@@ -1055,13 +1094,16 @@ def _entity_cost(kind: str, path: str | None, measured_skills: dict[str, dict]) 
             # to a file rather than to the listed skill, and must say so.
             caveats += "; this name is installed twice and which copy the harness loads " \
                        "is not recoverable"
-        return _link(PARTIAL,
+        cost = _link(PARTIAL,
                      evidence=f"{measurement['mean_tokens']} tokens added to every request, "
                               f"measured over {len(measurement['differences'])} interleaved "
                               f"pair(s) with spread {measurement['pair_spread_tokens']}, "
                               f"{caveats}",
                      strength="observed", value=measurement["mean_tokens"],
                      unit="tokens_per_request", harness=measurement.get("harness"))
+        if measurement.get("attempt_diagnostic"):
+            cost["attempt_diagnostic"] = _prefix_attempt_link(measurement["attempt_diagnostic"])
+        return cost
     if kind == "skills":
         return _unproven("prefix cost not measured for this skill; `measure-skills` can "
                          "settle it", NOT_MEASURED)
@@ -1667,6 +1709,14 @@ def _candidate(component: dict, link: str) -> dict:
                 "note": "a prefix experiment already ran but its readings were not "
                 "comparable or reproducible; investigate the measurement conditions "
                 "before paying for the same probe again"}
+
+    if blocker in {"measurement_failed", "measurement_inconclusive"}:
+        return {"link": link, "achievable": False,
+                "method": "review the recorded prefix attempt",
+                "estimated_usd": None,
+                "note": "a prefix probe was attempted but produced no usable estimate. "
+                "This does not establish zero cost or lack of usefulness. Another run "
+                "is optional; it is not a measurement that was never attempted"}
 
     # A skill that states its own checkable rule is in the same position as an instruction
     # file, and the arm that adds exactly one skill back is verified. Both arms drop the

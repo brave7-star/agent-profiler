@@ -39,7 +39,7 @@ def _keep(data, stage):
 
     if data.get("checkpointed"):
         for saved in data.get("checkpoint_paths") or []:
-            print(f"kept this measurement at {saved}", file=sys.stderr)
+            print(f"kept this measurement result at {saved}", file=sys.stderr)
         if data.get("checkpoint_errors"):
             print("could not checkpoint a measurement; further probes were stopped. "
                   "Save this command's output to preserve the result.", file=sys.stderr)

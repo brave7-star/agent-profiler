@@ -322,7 +322,7 @@ def _collect(root: str, limit: int | None, evaluation_path: str | None,
 
 
 def _cost_lines(traces: dict, evaluation: dict | None,
-                shared: dict | None = None) -> list[dict]:
+                shared: dict | None = None, components: list[dict] | None = None) -> list[dict]:
     """Spend, with observed totals and projections kept apart.
 
     A projection carries the corpus it was computed over. If that is not the corpus this
@@ -413,6 +413,27 @@ def _cost_lines(traces: dict, evaluation: dict | None,
                    f"注意：{shared['sessions_scanned']} 个 Codex 会话里只有 "
                    f"{shared['sessions_carrying_record']} 个带这条记录，"
                    f"所以它描述的是这几个会话，不是全部历史"),
+        })
+
+    for component in components or []:
+        if component["kind"] not in {"agents_md", "claude_md", "skills"}:
+            continue
+        cost = component["links"]["cost"]
+        attempt = cost.get("attempt_diagnostic") or cost
+        status = attempt.get("attempt_status") or attempt.get("blocker")
+        if status not in {"measurement_failed", "measurement_inconclusive", "unstable_measurement"}:
+            continue
+        detail = attempt.get("evidence") or ""
+        if cost.get("attempt_diagnostic"):
+            detail += tr(en="; a separate usable reading is retained in the cost column",
+                         zh="；成本列保留了另一次可用读数")
+        lines.append({
+            "label": tr(en=f"`{component['name']}` prefix measurement ({component['harness']})",
+                        zh=f"`{component['name']}` 前缀测量（{component['harness']}）"),
+            "value": (tr(en="attempted; inconclusive", zh="测过，但没有结论")
+                      if status == "measurement_inconclusive" else
+                      tr(en="attempted; no usable reading", zh="尝试过，但未得到可用读数")),
+            "strength": "observed", "detail": detail,
         })
 
     eval_corpus = (evaluation or {}).get("corpus") or {}
@@ -1110,7 +1131,7 @@ def _render(data: dict) -> str:
     # ago reads as though it measured something this run, and the reader has no way to tell
     # a fresh figure from a remembered one.
     source = data.get("measurement_source") or {}
-    if source.get("from_store"):
+    if source.get("from_store") and source.get("sources"):
         lines += [tr(
             en=f"Cost figures come from {count(len(source.get('sources') or []), 'measurement')}"
                f" kept from earlier runs (`{source.get('store')}`), not from anything measured "
@@ -1118,6 +1139,13 @@ def _render(data: dict) -> str:
             zh=f"成本数字来自以前测过、留存下来的 "
                f"{len(source.get('sources') or [])} 份测量（`{source.get('store')}`），"
                f"不是这次新测的。本次运行没有花任何 token。"), ""]
+    if source.get("attempt_sources"):
+        lines += [tr(
+            en=f"Also retained: {len(source['attempt_sources'])} artifact(s) recording "
+               "unsuccessful prefix attempts. These are diagnostics, not cost readings; "
+               "this report made no model calls.",
+            zh=f"另有 {len(source['attempt_sources'])} 份未得出有效前缀读数的尝试记录。"
+               "它们用于说明测量情况，不计为成本读数；本次报告没有调用模型。"), ""]
 
     # Before anything else, because an orphaned measurement makes the links below read
     # weaker than the evidence the reader actually paid for.
@@ -2273,6 +2301,7 @@ def report_root(root: str, *, evaluation_path: str | None = None,
             "from_store": bool((evaluation or {}).get("from_store")),
             "store": (evaluation or {}).get("store"),
             "sources": (evaluation or {}).get("sources") or [],
+            "attempt_sources": (evaluation or {}).get("attempt_sources") or [],
         } if evaluation else {"from_store": False, "sources": []},
         "observed": {
             "installed": {
@@ -2314,7 +2343,7 @@ def report_root(root: str, *, evaluation_path: str | None = None,
             "available": sorted(profiles),
             "supplied_by_user": preference_source != ASSUMED,
         },
-        "cost": _cost_lines(traces, evaluation, shared),
+        "cost": _cost_lines(traces, evaluation, shared, components),
         # Per component, never summed; see `_carried_lines`.
         "carried": _carried_lines(components),
         "stack_cost": stack_cost(components, shared),

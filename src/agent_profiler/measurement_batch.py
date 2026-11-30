@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import store
+from .measurement_results import PREFIX_KEYS, is_prefix_attempt
 
 
 def _digest(path: Path, skill: bool) -> str:
@@ -64,7 +65,8 @@ class MeasurementBatch:
         else:
             result["input_changed_during_measurement"] = True
 
-        if self.checkpoint and store._is_measurement(result):
+        if self.checkpoint and (store._is_measurement(result)
+                                or (key in PREFIX_KEYS and is_prefix_attempt(result))):
             artifact = {"schema_version": "0.1", "mode": self.stage,
                         "root": str(self.root), "read_only": True,
                         "measured_at": datetime.now(timezone.utc).isoformat(), key: [result]}
