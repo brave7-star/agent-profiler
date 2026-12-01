@@ -524,7 +524,10 @@ def test_two_copies_with_different_content_are_reported_with_their_age_gap():
     text = "\n".join(rp._duplicate_lines(out))
     assert "77 天" in text and "较旧" in text
     # The fix is the owner's: real configuration is the object under measurement.
-    assert "由你定" in text and "不改你的真实配置" in text
+    # The substance: the choice is the reader's, and the tool does not touch their
+    # configuration. Either wording of each, so a rewrite is not a false regression.
+    assert "你自己定" in text or "由你定" in text
+    assert "不会动你的真实配置" in text or "不改你的真实配置" in text
 
 
 def _rule_dup(name, harness, relative, body, mtime):
@@ -567,7 +570,7 @@ def test_copies_that_instruct_differently_say_so_not_just_that_they_differ():
     assert "没有声明可判定的规则" in text
     assert "决定了这条规则到底有没有被下达" in text
     # Still no instruction about what to do: the configuration stays the owner's.
-    assert "由你定" in text
+    assert "你自己定" in text or "由你定" in text
 
 
 def test_copies_that_agree_on_their_rules_do_not_claim_they_disagree():
@@ -738,8 +741,8 @@ def test_the_ask_finding_never_fabricates_an_experiment():
     finding = rp._findings(data)[0]
     assert finding["action"] == "ask"
     # It asks for a criterion rather than proposing a design.
-    assert "你看一眼就知道" in finding["next"]
-    assert "两次都是自欺" in finding["next"]
+    assert "扫一眼" in finding["next"] or "你看一眼" in finding["next"]
+    assert "自己骗自己" in finding["next"] or "自欺" in finding["next"]
     assert "缺的不是实验手段" in finding["detail"]
 
 

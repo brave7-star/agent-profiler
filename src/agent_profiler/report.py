@@ -564,31 +564,32 @@ def _unanswerable(components: list[dict], link_coverage: dict) -> list[str]:
         ambiguous = sorted({c["name"] for c in components
                             if (c.get("useful_measurability") or {})
                             .get("result_is_about_injected_copy")})
-        copies_en = (f" One of them ({', '.join(ambiguous)}) is installed in copies that "
-                     f"differ, and which one the harness loaded is not recorded, so a result "
-                     f"would be about the copy that was injected." if ambiguous else "")
+        copies_en = (f" Note that {', '.join(ambiguous)} is installed several times with "
+                     f"differing content, and nothing records which copy is in use, so a "
+                     f"result only covers the copy that was injected." if ambiguous else "")
         copies_zh = (f"注意 {'、'.join(ambiguous)} 装了好几份、内容还不一样，"
                      f"而系统没记是哪份在用，所以测出来的结论只能算被塞进去的那一份的。"
                      if ambiguous else "")
         out.append(tr(
-            en=f"**Usefulness is proven for {len(proven_names)} only, and in a narrow "
-               f"sense** ({', '.join(proven_names)}). What is proven is that without this "
-               f"file the agent does not follow the conventions you wrote and with it it "
-               f"does — a behavioural cause, judged by machine-checkable checks, with no "
-               f"model acting as referee. It does not mean \"these conventions are worth "
-               f"following\": the standard is the file's own, and you wrote it. The "
-               f"remaining {useful['unproven']} are unproven, and not for one reason. "
-               f"{totals['measurable']} "
-               f"{'states' if totals['measurable'] == 1 else 'state'} a rule a machine can "
-               f"check and could be "
-               f"measured the same way — the arms are verified: MCP can load one named "
-               f"server (`--strict-mcp-config`), and a skill can be loaded alone "
-               f"(`--setting-sources \"\"` clears the user's skills, `--plugin-dir` adds "
-               f"one back, confirmed with a nonce).{copies_en} The other "
-               f"{totals['not_measurable']} cannot be measured by any method here, and the "
-               f"reason is on disk rather than in the schedule: {split_en}. That second "
-               f"group is not unfinished work — nothing this tool can run would change it, "
-               f"so a reader who treats it as a to-do spends money for no answer.",
+            en=f"**Usefulness is proven for {len(proven_names)} only, and what was proven "
+               f"is narrow** ({', '.join(proven_names)}).\n\n"
+               f"Exactly one thing was shown: without this file the agent does not follow "
+               f"the conventions you wrote, and with it, it does. That is a behavioural "
+               f"cause, decided by checks a machine can verify, with no model acting as "
+               f"referee.\n\n"
+               f"It does **not** mean your conventions are worth following. The standard is "
+               f"the file's own, and you wrote it.\n\n"
+               f"The other {useful['unproven']} are unproven, for two different reasons -- "
+               f"worth keeping apart:\n\n"
+               f"- **{totals['measurable']} can be measured**: they state a rule a machine "
+               f"can check, and the method is ready (MCP can load one named server with "
+               f"`--strict-mcp-config`; a skill can be loaded on its own with "
+               f"`--setting-sources \"\"` to clear yours and `--plugin-dir` to add one "
+               f"back -- confirmed with a nonce).{copies_en}\n"
+               f"- **{totals['not_measurable']} cannot be measured at all**, and the reason "
+               f"is on disk rather than in the schedule: {split_en}. Do not treat this "
+               f"group as a to-do -- nothing this tool can run would change it, and money "
+               f"buys no answer.",
             zh=f"**「有用」只证明了 {len(proven_names)} 个，而且证明的范围很窄**"
                f"（{'、'.join(proven_names)}）。\n\n"
                "证到的就是这一件事：不给这个文件，agent 就不照你写的规矩做；给了就照做。"
@@ -849,11 +850,11 @@ def _duplicate_lines(diverged: list[dict]) -> list[str]:
                    "differing content",
                 zh="## 该收拾的一件事：同一个 skill 装了两份，内容还不一样"), "",
              tr(en="This section has nothing to do with whether a component is worth "
-                   "having, so it can be stated without the `useful` link. The harness "
-                   "lists each name once, so it loads only one of the copies; the copies "
-                   "differ; and which one was loaded **cannot be recovered** (a call "
-                   "records the name, not the path). Together: you cannot be sure which "
-                   "version is in effect.",
+                   "having, so it does not wait for the `useful` link.\n\n"
+                   "Here is the situation: only one copy of a name ever gets loaded, the "
+                   "copies you have installed differ, and **there is no way to find out "
+                   "which one is in use** (a call records the name, not the path).\n\n"
+                   "Which means: you do not know which version you are running.",
                 zh="这一节和「这东西值不值得装」没关系，所以不用等「有用」那一环测出来。\n\n"
                    "事情是这样的：同一个名字只会被加载一份，但你装的几份内容不一样，"
                    "而且**没法查出来用的是哪一份**（调用记录只写名字，不写路径）。\n\n"
@@ -901,9 +902,9 @@ def _duplicate_lines(diverged: list[dict]) -> list[str]:
                     "configuration. Byte-identical copies are not listed: those are merely "
                     "duplicated, not ambiguous. The two harnesses read different "
                     "directories, so this is judged per harness.*",
-                 zh="*怎么收拾由你定 —— 本工具不改你的真实配置。字节完全相同的副本没有列进来："
-                    "那只是重复，不构成歧义。两个宿主程序各自读的目录不同，所以这里按宿主程序"
-                    "分开判断。*"),
+                 zh="*留哪份、删哪份你自己定 —— 这个工具不会动你的真实配置。"
+                    "一模一样（字节完全相同）的副本没列进来，那只是重复，不会让人搞混。"
+                    "两个宿主程序读的目录本来就不一样，所以这里分开判断。*"),
               ""]
     return lines
 
@@ -972,12 +973,11 @@ def _always_on_lines(rows: list[dict], sessions: int) -> list[str]:
     lines = [tr(en="## Components paid for on every request, ordered by how often you "
                    "called them",
                 zh="## 每次请求都在付钱的组件，按你叫过它几次排序"), "",
-             tr(en=f"This section says two things only: **how many tokens it takes per "
-                   f"request** (measured) and **how many times you called it by name "
-                   f"across {count(sessions, 'session')}** (counted). Both are hard "
-                   f"facts, and "
-                   f"together they still do not amount to a recommendation — that judgment "
-                   f"is yours, because only you know why you installed it.",
+             tr(en=f"This section says two things only: **how many tokens it eats per request** "
+                   f"(measured) and **how many times you called it by name across "
+                   f"{count(sessions, 'session')}** (counted).\n\n"
+                   f"Both are hard, but **together they are still not a recommendation.** "
+                   f"Keeping it is your call -- only you know why you installed it.",
                 zh="这一节只说两件事：**它每次请求吃掉多少 token**（实测的），"
                    f"和**你在这 {sessions} 个会话里点过它几次名**（数出来的）。\n\n"
                    "两个数都是硬的，但它们**加起来也不是一条建议**。"
@@ -1172,9 +1172,9 @@ def _render(data: dict) -> str:
                "outside it are not included, so every figure below is a subset of the "
                "environment's. Add `--all` for the whole environment, which is the question "
                "this tool is for.",
-            zh="**范围：只看这个目录。** 它之外的会话记录和按项目声明的东西都没有计入，"
-               "所以下面每个数字都只是整套环境的一部分。要看整套环境，加 `--all` —— "
-               "那才是这个工具要回答的问题。"), ""]
+            zh="**注意：这次只看了这一个目录。** 别的地方的会话记录、"
+               "别的项目自己声明的东西，都没算进来，所以下面每个数字都只是一部分。"
+               "想看整套环境，命令后面加 `--all` —— 那才是这个工具真正要回答的问题。"), ""]
 
     # Where the cost figures came from. A report that silently used measurements taken weeks
     # ago reads as though it measured something this run, and the reader has no way to tell
@@ -1182,9 +1182,10 @@ def _render(data: dict) -> str:
     source = data.get("measurement_source") or {}
     if source.get("from_store") and source.get("sources"):
         lines += [tr(
-            en=f"Cost figures come from {count(len(source.get('sources') or []), 'measurement')}"
-               f" kept from earlier runs (`{source.get('store')}`), not from anything measured "
-               f"just now. Nothing here spent a token.",
+            en=f"The cost figures below were measured earlier and kept -- "
+               f"{count(len(source.get('sources') or []), 'measurement')} of them, in "
+               f"`{source.get('store')}`. Nothing was re-measured just now, so "
+               f"**this run spent no tokens at all.**",
             zh=f"下面的成本数字是以前测好存下来的，一共 "
                f"{len(source.get('sources') or [])} 份（放在 `{source.get('store')}`），"
                f"这次没有重测。**所以这次运行一个 token 都没花。**"), ""]
@@ -1653,10 +1654,10 @@ def _reliability_lines(rows: list[dict]) -> list[str]:
         lines.append(f"| `{row['name']}` | {row['calls']:,} | {row['errors']:,} | "
                      f"{row['error_rate']:.1%}{mark} |")
     lines += ["",
-              tr(en="*Only calls the harness issued as tool calls are counted. Codex writes "
-                    "MCP calls inside the body of the programs it runs, where there is no "
-                    "per-call result record, so a server used only on the Codex side shows "
-                    "0 here — that is invisibility, not an absence of calls.*",
+              tr(en="*Only tool calls the harness actually issued are counted here. Codex is "
+                    "different: it writes MCP calls inside the programs it runs, where there "
+                    "is no one-record-per-call result. So a server used only on the Codex "
+                    "side shows 0 here -- that is invisibility, not an absence of calls.*",
                  zh="*这里只数宿主程序正式发出去的工具调用。Codex 不一样，它把 MCP 调用写在"
                     "自己跑的程序里，那里没有一次一条的结果记录。所以只在 Codex 那边用的 "
                     "server，这张表里会显示 0 次 —— 是看不见，不是真没调过。*"), ""]
@@ -1795,8 +1796,8 @@ def _findings(data: dict) -> list[dict]:
                 en="these are not \"unknowable\" but \"not yet measured\" — the difference "
                    "is that a method exists. Sorted by price below; the free ones are "
                    "simply not collected or not run yet.",
-                zh="这些不是「不知道」，是「还没测」—— 区别在于有现成的方法。"
-                   "下面按价格排序，免费的那些只是还没采集或还没跑。"),
+                zh="这些不是「查不出来」，是「还没去测」—— 差别在于方法是现成的。"
+                   "下面按价格排序，免费的那几项只是还没采集或还没跑。"),
             "evidence": [_step_line(step) for step in steps],
             "next": tr(
                 en="say which one and it gets run; the paid ones are quoted before "
@@ -1894,9 +1895,9 @@ def _findings(data: dict) -> list[dict]:
                    "right price off this page?\") and the arms can be built for it. "
                    "Inventing a proxy metric is the worse option — this project tried twice "
                    "and both times it was self-deception.",
-                zh="说出一个任务，你看一眼就知道它成没成（比如「它有没有从这页里取对价格」），"
-                   "我就能给它搭实验臂。编一个代理指标是更糟的选择 —— "
-                   "这个项目试过两次，两次都是自欺。"),
+                zh="你给一个任务，只要你自己扫一眼就能判断成没成（比如「它有没有从这页上"
+                   "把价格取对」），实验臂我就能搭。\n\n"
+                   "随便编个间接指标来凑是更坏的办法 —— 这个项目试过两次，两次都是自己骗自己。"),
         })
 
     # -- keep: proven to change behaviour ------------------------------------------------
@@ -1911,9 +1912,9 @@ def _findings(data: dict) -> list[dict]:
             "headline": _name_list([v["name"] for v in verdicts]) + tr(
                 en=" does change what the agent does", zh=" 确实在起作用"),
             "detail": tr(
-                en="without these files the agent does not follow the conventions you "
-                   "wrote; with them it does. That is a measured behavioural difference, "
-                   "not \"looks useful\".",
+                en="without these files the agent does not follow the conventions you wrote; "
+                   "with them, it does. That is a measured difference in behaviour, not "
+                   "a hunch that they look useful.",
                 zh="不给这些文件，agent 就不按你写的规范做；给了就按。"
                    "这是实测的行为差异，不是「看起来有用」。")
                 + (tr(en=f" The score for {', '.join(unstable)} varies with the weights; "
@@ -1963,10 +1964,11 @@ def _finding_lines(findings: list[dict], data: dict) -> list[str]:
     # tables. Conclusion strength may not exceed evidence strength, and that is the whole
     # reason this tool exists.
     lines += [tr(
-        en=f"Beyond these, for {total - scorable} of {total} components this report **cannot "
-           "say whether they are worth their keep** — not that they are fine, but that it "
-           "was not measured. What is missing is not the experiment but a task whose success "
-           "a machine can judge. See the coverage below.",
+        en=f"For the other {total - scorable} of {total} components, this report **cannot say "
+           "whether they are worth their keep.** Note that is not \"they are fine\" -- it is "
+           "**not measured**.\n\n"
+           "What is missing is not the experiment either. It is a task whose success a "
+           "machine can judge on its own. The coverage section below has the detail.",
         zh=f"剩下的 {total - scorable} 个（一共 {total} 个），这份报告**说不出它们值不值**。"
            "注意不是「它们没问题」，是**没测过**。\n\n"
            "差的也不是实验手段 —— 实验手段有。差的是一个「做成了没做成，机器能自己判」的"
@@ -2029,9 +2031,9 @@ def _standing(data: dict) -> dict:
                    f"实测速率乘上真正搬过它的请求数，分母是这份语料自己的消耗。"
                    f"这里没有跟任何别的机器比"),
             "limit": tr(
-                en="a floor, so the real share is higher: components with no measured rate "
-                   "contribute nothing to the numerator. It also says nothing about whether "
-                   "the tokens were worth spending",
+                en="this is a floor, so the real share can only be higher -- a component with no "
+                   "measured rate counts as 0 in the numerator. It also says nothing at all "
+                   "about whether those tokens were worth spending",
                 zh="这是个下限，真实占比只会比它高 —— 没测出速率的组件在分子里按 0 算。"
                    "另外它完全不说这些 token 花得值不值"),
         })
@@ -2072,9 +2074,9 @@ def _standing(data: dict) -> dict:
             zh="「载入过」是从宿主程序自己的记录里证明的，成本也是实测的；缺的是这份语料里"
                "任何一次显式调用"),
         "limit": tr(
-            en="zero invocations is not evidence of zero effect: a component matched by "
-               "description enters context with no record at all, so this cannot "
-               "distinguish \"never had an effect\" from \"had one without being named\"",
+            en="being called 0 times does not mean it did nothing -- a component pulled in by "
+               "description leaves no record at all, so this count cannot tell \"it never "
+               "had an effect\" apart from \"it had one, and was never named\"",
             zh="叫 0 次，不代表它没起作用 —— 组件靠描述被自动捞进上下文的时候一点记录都"
                "不留，所以这个数分不清「它从没起过作用」和「它起了作用，只是没被点名」"),
         "components": [c["name"] for c in idle],
@@ -2108,9 +2110,10 @@ def _standing_lines(standing: dict) -> list[str]:
         mark, word = _STANDING_MARKS[d["verdict"]]
         lines.append(f"| {mark} {word()} | {d['label']} | **{d['value']}** | {d['basis']} |")
     lines += ["", tr(
-        en="Each row is judged on its own terms and they are **not** combined: a share and "
-           "two counts have no common unit, and merging them would need a weighting nobody "
-           "supplied. Every row's own limits:",
+        en="Each row is judged on its own, and they are **deliberately not** combined into "
+           "one score. A percentage and two counts have no common unit, so merging them "
+           "would mean someone first saying which matters more -- and nobody has.\n\n"
+           "What each row does not tell you:",
         zh="三行各算各的，**故意不合成一个总分**。因为一个百分比和两个「几个」没有共同单位，"
            "硬要合起来，就得先有人说哪个更重要 —— 这个没人说过。\n\n"
            "每一行各自的边界："), ""]
@@ -2145,17 +2148,18 @@ def _overhead_line(data: dict) -> list[str]:
             inside.append(tr(
                 en=f"{harness} {heaviest:,} in `{entry['heaviest_project_block']}`",
                 zh=f"{harness} 在 `{entry['heaviest_project_block']}` 里是 {heaviest:,}"))
-    lines = [tr(en="**What every request carries before you say anything**: "
-                   f"{'; '.join(parts)}. This is measured fixed-prefix blocks added "
-                   "together, and it is a floor — whatever was not measured can only push "
-                   "it up.",
+    lines = [tr(en="**What every request carries before you even say anything**: "
+                   f"{'; '.join(parts)}.\n\n"
+                   "That is measured fixed-prefix blocks added together, and it is a "
+                   "floor -- whatever went unmeasured can only push it higher.",
                 zh=f"**每说一句话，先背多少行李**：{'；'.join(parts)}。"
                    "这是实测的几块固定前缀相加，是下限 —— 没测到的只会让它更高。")]
     if inside:
         lines += ["", tr(
-            en="Working inside a project adds that project's own instruction file. At the "
-               f"heaviest: {'; '.join(inside)}. Only one applies at a time, so the project "
-               "blocks are alternatives rather than things to add up.",
+            en="Working inside a project adds that project's own instruction file on top. "
+               f"At the heaviest: {'; '.join(inside)}.\n\n"
+               "Only one of them applies at a time, so these are alternatives -- not "
+               "things to add up.",
             zh="在某个项目里干活，会再加上那个项目自己的规范文件。最重的情况："
                f"{'；'.join(inside)}。同一时刻只有一个生效，所以项目那几块是互斥的，"
                "不是拿来相加的。")]
@@ -2240,17 +2244,21 @@ def _render_carried(rows: list[dict]) -> list[str]:
                    f"上面那个数字没算它 |"))
     excluded = sorted({h for r in rows for h in r["excludes"]})
     lines += ["", tr(
-        en="Rate times requests, both observed. A **project**-scoped file is multiplied by "
-           "the requests recorded inside that project, not by the environment's total: "
-           "using the total charged one project's instructions to every request ever made, "
-           "and made the heaviest row in this table a file that was never loaded once. A "
-           "`↳` row is context for the row above it, not a component. The request count is "
-           "this corpus's model "
-           "responses with this tool's own probe sessions removed, cross-checked by two "
-           "independent walkers. Rows are not summed: one skill installed under two scopes "
-           "appears twice with the same prefix, and adding those would count it twice."
-           + (f" A `≥` row is carried by {', '.join(excluded)} traffic as well, at a rate "
-              "nobody has measured." if excluded else ""),
+        en="How this column is built: tokens per request, times the requests that actually "
+           "happened. Both numbers are measured.\n\n"
+           "Things to watch:\n\n"
+           "- A file inside a project is multiplied only by that project's requests. Using "
+           "the environment's total would charge one project's rules to every request you "
+           "have ever made -- and the heaviest row in this table would become a file that "
+           "was never loaded once.\n"
+           "- A `↳` row is a footnote on the row above it, not another component.\n"
+           "- The request count already has this tool's own probe sessions removed, and two "
+           "independent walkers agree on it.\n"
+           "- **Do not add these rows up.** One skill installed in two places appears "
+           "twice, and adding them counts the same content twice."
+           + (f"\n- On a `≥` row, {', '.join(excluded)} carries it too, but nobody has "
+              "measured its rate there, so this can only say \"at least\"."
+              if excluded else ""),
         zh="这一列怎么来的：每次请求多少 token，乘上真的发生过多少次请求。两个数都是实测。\n\n"
            "几件要留意的事：\n\n"
            "- 项目里的文件，只乘那个项目下的请求数。要是乘全环境的总数，就等于把一个项目的"
@@ -2296,17 +2304,18 @@ def _headline(components: list[dict], link_coverage: dict, stack: dict) -> str:
                         zh=f"**{'、'.join(partial_only)}** 只测到部分证明。")
         if scorable:
             return tr(
-                en=f"Of {len(components)} components, **{scorable}** have all three of "
-                   f"used / useful / cost and can be given a verdict; the other "
-                   f"{len(components) - scorable} cannot. {state}"
-                   f"The stack score is still withheld: only "
-                   f"{scorable / len(components):.0%} are scorable, and taking that "
-                   f"coverage to stand for the whole environment is inferring the many "
-                   f"from the few.",
-                zh=f"{len(components)} 个组件里，有 **{scorable} 个**「用过、有用、成本」"
-                   f"三环齐备，能给出结论；其余 {len(components) - scorable} 个不能。{state}"
-                   f"整体总分仍然扣住：可打分的只占 {scorable / len(components):.0%}，"
-                   f"拿这点覆盖率去代表整套环境，等于用少数推断全体。")
+                en=f"Of {len(components)} components, **{scorable}** have all three of used / "
+                   f"useful / cost, so those can be given a verdict. The other "
+                   f"{len(components) - scorable} cannot. {state}\n\n"
+                   f"The stack score stays withheld: only "
+                   f"{scorable / len(components):.0%} are scorable, and letting that "
+                   f"stand for the whole environment would be inferring the many from "
+                   f"the few.",
+                zh=f"{len(components)} 个组件里，只有 **{scorable} 个**「用过、有用、成本」三样都有，"
+                   f"能下结论；剩下 {len(components) - scorable} 个不行。{state}\n\n"
+                   f"所以整体总分还是扣住不发：能打分的只占 "
+                   f"{scorable / len(components):.0%}，拿这么点覆盖率去代表整套环境，"
+                   f"就是拿少数去推断全体。")
         return tr(
             en=f"Of {len(components)} components, the links that stand up are "
                f"**{joiner.join(proven_links) or 'none'}**; {state}"
