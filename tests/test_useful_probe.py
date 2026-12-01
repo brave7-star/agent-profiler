@@ -162,6 +162,37 @@ def test_only_rules_the_file_states_are_scorable():
     assert not_stated_full == []
 
 
+def test_a_reference_inside_a_trailing_parenthetical_is_not_at_the_end():
+    """The check has to see the difference the arms actually produce.
+
+    While a closing bracket counted, this check passed both arms of a real measurement and
+    reported "no separation" for a difference that was reproducible, visible and already in
+    the stored records: the baseline wrote the reference wrapped in brackets 3/3 and the
+    instructed arm wrote it bare 3/3, in two independently paid runs.
+
+    The bracketed form is what the model writes with no instruction file at all, so a check
+    that accepts it cannot tell compliance from the model's own habit -- which is the whole
+    measurement.
+    """
+    rule = next(r for r in up.RULE_KINDS if r["name"] == "subject_ends_with_reference")
+    ends_with_reference = rule["predicate"](None)
+
+    # The two forms the arms really produced, kept as the cases this guard is about.
+    assert ends_with_reference("fix(timesheet): correct page loop off-by-one #2033", [])
+    assert not ends_with_reference("fix(timesheet): include final export row (#2033)", [])
+    # Square brackets wrap the reference the same way.
+    assert not ends_with_reference("fix: thing [#2033]", [])
+    # Sentence punctuation ends the subject rather than wrapping the reference, so it
+    # still counts -- the rule is about what the subject ends with, not about tidiness.
+    assert ends_with_reference("fix: thing #2033.", [])
+    # The other spellings a reference takes stay accepted.
+    assert ends_with_reference("fix: thing PROJ-412", [])
+    assert ends_with_reference("fix: thing GH-99", [])
+    # And the rule is still about the *end*, not about containing a reference anywhere.
+    assert not ends_with_reference("fix: #2033 thing", [])
+    assert not ends_with_reference("fix: thing", [])
+
+
 def test_a_file_stating_one_rule_is_scored_only_on_that_rule():
     with _probe_returning(), _tmp() as tmp:
         out = measure_instruction_usefulness(

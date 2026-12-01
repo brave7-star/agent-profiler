@@ -12,6 +12,20 @@ answers are **machine-verifiable**, so success is a fact.
 That is the project's first `useful` evidence: without this file the agent does not follow
 the user's stated conventions, and with it, it does.
 
+## A check the baseline passes measures nothing
+
+The separation above is only visible if the check can see what the arms actually differ by.
+One of these checks was later loosened in a way that let a *bracketed* reference count, and
+the bracketed form is what the model writes with no instruction file at all. The check then
+passed both arms and the run reported `NO_SEPARATION` -- for a difference that was
+reproducible, already in the stored records, and plain to read.
+
+Three independently paid runs of that one file agree on the model's behaviour and disagree
+only on the verdict, which is how the defect was identified as the check's rather than the
+environment's. So a predicate has to be written against what the *baseline* produces, not
+only against what the rule says: anything the uninstructed model does by habit cannot carry
+evidence, and a check that accepts it converts a real finding into a null result.
+
 ## Four controls, because a one-armed result proves nothing
 
 1. **A negative control.** An arithmetic task runs in both arms. If the `without` arm fails
@@ -202,7 +216,20 @@ LENGTH_TOLERANCE = 4
 # A trailing reference, in the shapes conventions actually specify: `#123`, `ABC-123`,
 # `(#123)`, `GH-123`. The *rule* is "the subject ends with a reference"; which spelling a
 # reader uses is read from their own text rather than assumed.
-_REFERENCE = r"[(\[]?(?:#|[A-Z][A-Z0-9]+-|GH-)\d+[)\]]?[.,;:]?"
+# The reference has to be the last thing in the subject, so a closing bracket after it
+# disqualifies: `fix: thing (#2033)` ends with a parenthetical that happens to contain a
+# reference, not with the reference.
+#
+# That distinction is not pedantry, it is what makes the check able to measure anything.
+# `(#2033)` is what the model writes with no instruction file at all -- observed 3/3 in the
+# `without` arm of two independently paid runs, which also produced the bare form 3/3 in
+# the `with` arm both times. While a bracketed reference counted, the check passed both
+# arms and reported a real, reproducible, visible behavioural difference as "no
+# separation". A check the baseline satisfies by habit cannot tell compliance from habit.
+#
+# Trailing sentence punctuation still counts, because a period ends the subject rather than
+# wrapping the reference inside something else.
+_REFERENCE = r"(?:#|[A-Z][A-Z0-9]+-|GH-)\d+[.,;:]?"
 
 RULE_KINDS = (
     {
