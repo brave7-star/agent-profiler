@@ -127,17 +127,108 @@ def test_no_recommendation_or_counterfactual_language():
             data = report_root(str(root), evaluation_path=path)
         finally:
             os.unlink(path)
-        text = data["text"]
-        for banned in ("该删", "建议删除", "可以省", "能省", "没用", "浪费", "该留"):
-            assert banned not in text, banned
-        blob = json.dumps(data, ensure_ascii=False)
-        for banned in ("would save", "should be removed", "useless", "wasted"):
-            assert banned not in blob.lower(), banned
+        assert _banned_hits(data["text"], BANNED_ZH) == []
+        assert _banned_hits(json.dumps(data, ensure_ascii=False), BANNED_EN) == []
 
 
-BANNED_ZH = ("该删", "建议删除", "可以省", "能省", "没用", "浪费", "该留")
+# One definition, because the two that existed had already drifted: this guard carried its
+# own inline copies, and its English list held four entries where `BANNED_EN` holds seven,
+# so three phrasings were checked in one place and not the other.
+#
+# Patterns rather than substrings, because the report has to be able to *refuse* a judgment
+# and one refusal spells a banned claim as its own prefix: 「没用过」 (never invoked) is
+# 没 + 用过, a different word from 没用 (useless). Bluntness is right for a negated claim --
+# "not useless" still plants the judgment in the reader -- but this is a different word, not
+# a negation, and a substring search cannot tell them apart.
+BANNED_ZH = ("该删", "建议删除", "可以省", "能省", r"没用(?!过)", "浪费", "该留")
 BANNED_EN = ("would save", "should be removed", "useless", "wasted", "not worth keeping",
              "safe to delete", "can be dropped")
+
+
+def _banned_hits(text: str, patterns=BANNED_ZH) -> list[str]:
+    """Which banned patterns a surface trips. Empty is the only acceptable result.
+
+    Lowercased for the English patterns, which are all written lowercase; it is a no-op on
+    the Chinese ones.
+    """
+    return [p for p in patterns if re.search(p, text.lower())]
+
+
+def _refusal_component(name, **over):
+    """A component shaped only for `_unanswerable`, with one branch's trigger set.
+
+    Written small on purpose: the branches key off a handful of link fields, and a fixture
+    carrying more than that invites a reader to think the prose depends on the rest.
+    """
+    link = lambda status, **kw: {"status": status, "blocker": None, "evidence": "x",
+                                 "strength": "observed", "value": None, **kw}
+    base = {
+        "kind": "skills", "name": name, "harness": "claude_code",
+        "harnesses": ["claude_code"], "scope": "user",
+        "path": f"/x/{name}/SKILL.md",
+        "links": {"installed": link(sc.PROVEN), "loaded": link(sc.PROVEN),
+                  "used": link(sc.UNPROVEN), "useful": link(sc.UNPROVEN),
+                  "cost": link(sc.UNPROVEN), "recommendation": link(sc.UNPROVEN)},
+        "coverage": {"scorable": False}, "next_measurement": None,
+    }
+    links = over.pop("links", {})
+    for key, patch in links.items():
+        base["links"][key].update(patch)
+    base.update(over)
+    return base
+
+
+def test_the_refusal_guard_reaches_every_refusal_the_report_can_print():
+    """The guard above renders one of these branches. There are six.
+
+    Its fixture has nothing excluded, nothing untraced, nothing partially used and nothing
+    unrecordable, so five of the six sentences the report can print about what it cannot
+    say were never checked for recommendation language -- and one of them is spelled with a
+    banned claim as its own prefix, which is how the hole stayed open: widening the fixture
+    without making the match precise would simply have gone red on legitimate prose.
+
+    The branch count is read off the function, so adding a seventh refusal without covering
+    it here fails rather than passing quietly.
+    """
+    import inspect
+    sites = inspect.getsource(rp._unanswerable).count("out.append(tr(")
+
+    unproven = {"proven": 0, "partial": 0, "unproven": 1}
+    proven = {"proven": 1, "partial": 0, "unproven": 1}
+
+    # The first two branches are mutually exclusive, so two passes are needed to see both.
+    batches = [
+        # proven == 0, plus the four independent branches
+        ([_refusal_component("a"),
+          _refusal_component("b", links={"loaded": {"blocker": sc.NO_EVENT_EMITTED}}),
+          _refusal_component("c", excluded_by_request=True),
+          _refusal_component("d", links={"used": {"status": sc.PARTIAL, "value": 0}}),
+          _refusal_component("e", links={"used": {"blocker": "harness_not_traced"}})],
+         unproven),
+        # the proven branch, which carries its own limits and the ambiguous-copies clause
+        ([_refusal_component("f", links={"useful": {"status": sc.PROVEN}}),
+          _refusal_component("g")],
+         proven),
+    ]
+
+    for lang in ("zh", "en"):
+        with _lang(lang):
+            seen = []
+            for components, coverage in batches:
+                fresh = [dict(c, links={k: dict(v) for k, v in c["links"].items()})
+                         for c in components]
+                seen += rp._unanswerable(fresh, {"useful": coverage})
+            assert len(seen) == sites, (lang, len(seen), sites, seen)
+            banned = BANNED_ZH if lang == "zh" else BANNED_EN
+            for sentence in seen:
+                assert _banned_hits(sentence, banned) == [], (lang, sentence[:140])
+
+    # And the refusal that is spelled with a banned claim as its prefix is really present,
+    # so this test cannot pass by never rendering the sentence it exists for.
+    with _lang("zh"):
+        fresh = [_refusal_component("d", links={"used": {"status": sc.PARTIAL, "value": 0}})]
+        said = rp._unanswerable(fresh, {"useful": unproven})
+        assert any("没用过" in s for s in said), said
 
 
 def _scorable_component(name="AGENTS.md (~)"):
