@@ -79,6 +79,20 @@ def _bullet(item: str, indent: str = "  ") -> str:
     return "\n".join([f"- {first}"] + [indent + line if line else line for line in rest])
 
 
+def _indented(text: str, indent: str = "   ") -> str:
+    """A multi-paragraph block that stays inside the finding it belongs to.
+
+    Same failure as `_bullet`, at a different seam: a finding's `detail` and `next` are
+    indented three spaces, so a second paragraph interpolated raw starts at column zero and
+    reads as the section's own prose rather than as part of the numbered finding above it.
+    One rewrite did exactly that, and the sentence that escaped was the one warning against
+    inventing a proxy metric -- advice that means something different when it is not
+    attached to the finding that prompted it.
+    """
+    return "\n".join(indent + line if line.strip() else line
+                     for line in text.split("\n"))
+
+
 def _short(path: str) -> str:
     """An absolute path with the home directory written `~`.
 
@@ -1954,10 +1968,10 @@ def _finding_lines(findings: list[dict], data: dict) -> list[str]:
                     + (f"（另有 {held} 条同类的在下面小节里）" if held else "") + "："), ""]
     for index, finding in enumerate(shown, 1):
         lines += [f"**{index}. [{_action_labels()[finding['action']]}] {finding['headline']}**",
-                  "", f"   {finding['detail']}", ""]
+                  "", _indented(finding["detail"]), ""]
         for item in finding["evidence"]:
             lines.append(f"   - {item}")
-        lines += ["", f"   → {finding['next']}", ""]
+        lines += ["", _indented(f"→ {finding['next']}"), ""]
 
     # Demoted from the headline, but never removed: a reader who finishes five findings and
     # concludes "so my environment is fine" has made a worse error than one who drowned in

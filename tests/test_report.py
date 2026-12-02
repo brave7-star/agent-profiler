@@ -1890,6 +1890,34 @@ def test_a_multi_paragraph_limitation_stays_inside_its_own_bullet():
     assert rp._bullet("plain") == "- plain"
 
 
+def test_a_findings_second_paragraph_stays_inside_its_finding():
+    """The same seam failure as `_bullet`, one section over.
+
+    A finding's `detail` and `next` are indented three spaces. A plain-language rewrite put
+    a second paragraph in `next`, interpolated raw, so it started at column zero and read as
+    the section's own prose instead of as part of the numbered finding -- and the sentence
+    that escaped was the warning against inventing a proxy metric, which means something
+    different detached from the finding that prompted it.
+
+    Asserted through the renderer, because the helper passing while the call site still
+    interpolates raw is the shape that has now bitten this project three times.
+    """
+    assert rp._indented("head\n\nsecond") == "   head\n\n   second"
+
+    with _env(_trace()) as root:
+        data = report_root(str(root))
+    data["findings"] = [{
+        "action": "ask", "headline": "h", "detail": "first para\n\nsecond para",
+        "evidence": ["e"], "next": "do this\n\nand know this too",
+        "magnitude": 1, "instances": 1,
+    }]
+    rendered = rp._render(data)
+    for escaped in ("\nsecond para", "\nand know this too"):
+        assert escaped not in rendered, escaped
+    assert "   second para" in rendered
+    assert "   and know this too" in rendered
+
+
 def test_the_limitations_section_nests_what_belongs_to_one_item():
     """The seam, not just the helper.
 
