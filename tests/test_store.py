@@ -33,7 +33,7 @@ def _store():
                 os.environ["AGENT_PROFILER_STORE"] = saved
 
 
-def _measured(path="/w/CLAUDE.md", tokens=709):
+def _measured(path="/w/CLAUDE.md", tokens=800):
     return {"mode": "evaluate", "instruction_measurements": [
         {"ok": True, "file": path, "tokens": tokens, "loaded": "proven"}]}
 
@@ -43,7 +43,7 @@ def test_a_measurement_is_kept_and_read_back():
         kept = st.remember(_measured(), stage="measure-instructions")
         assert kept is not None and kept.is_file()
         out = st.stored()
-    assert out["instruction_measurements"][0]["tokens"] == 709
+    assert out["instruction_measurements"][0]["tokens"] == 800
     assert out["from_store"] is True
     assert out["sources"] == [kept.name]
 
@@ -70,10 +70,10 @@ def test_two_measurements_of_one_file_are_both_kept():
     them here — by overwriting, or by keeping the newest — would hide the disagreement
     before anything had a chance to notice it."""
     with _store():
-        st.remember(_measured(tokens=380), stage="measure-instructions")
-        st.remember(_measured(tokens=474), stage="measure-instructions")
+        st.remember(_measured(tokens=520), stage="measure-instructions")
+        st.remember(_measured(tokens=640), stage="measure-instructions")
         out = st.stored()
-    assert sorted(m["tokens"] for m in out["instruction_measurements"]) == [380, 474]
+    assert sorted(m["tokens"] for m in out["instruction_measurements"]) == [520, 640]
 
 
 def test_every_measurement_kind_survives_the_round_trip():
@@ -150,7 +150,7 @@ def test_a_gate_refusal_is_not_stored_as_a_measurement():
 def test_a_refusal_alongside_a_real_measurement_keeps_only_the_measurement():
     """One artifact carries both, so the filter has to be per row rather than per file."""
     mixed = {"mode": "evaluate", "evaluations": [
-        {"server": "measured-one", "status": "measured", "tokens": 382},
+        {"server": "measured-one", "status": "measured", "tokens": 455},
         {"server": "refused-one", "status": "not_measured"},
         {"server": "excluded-one", "status": "excluded_by_request"}]}
     with _store():

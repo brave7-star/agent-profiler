@@ -691,21 +691,21 @@ def test_two_measurements_of_one_file_that_disagree_are_not_silently_resolved():
                 "observed": {"components": {}}, "mcp_servers": []}
         traces = {"observed": {"sessions_collected": 2, "calls_by_tool": {}}}
         evaluation = {"instruction_measurements": [
-            _measurement(path, 380, version="0.144.0"),
-            _measurement(path, 474, version="0.147.0"),
+            _measurement(path, 520, version="0.144.0"),
+            _measurement(path, 640, version="0.147.0"),
         ]}
         components = sc.build_chain(scan=scan, traces=traces, evaluation=evaluation)
 
     instruction = next(c for c in components if c["name"].startswith("AGENTS"))
     cost = instruction["links"]["cost"]
     # The later figure is used, as it always was.
-    assert cost["value"] == 474
+    assert cost["value"] == 640
     # And the reader is told it is contested, with both numbers.
     assert "not settled" in cost["evidence"]
-    assert "380" in cost["evidence"] and "474" in cost["evidence"]
+    assert "520" in cost["evidence"] and "640" in cost["evidence"]
     conflict = cost["conflict"]
-    assert conflict["used"] == 474
-    assert [f["mean_tokens"] for f in conflict["figures"]] == [380, 474]
+    assert conflict["used"] == 640
+    assert [f["mean_tokens"] for f in conflict["figures"]] == [520, 640]
     # What each was measured under, which is the only way to act on the disagreement.
     assert [f["measured_under"]["cli_version"] for f in conflict["figures"]] \
         == ["0.144.0", "0.147.0"]
@@ -904,15 +904,15 @@ def test_one_file_measured_in_both_harnesses_is_two_facts_not_a_disagreement():
         link.symlink_to(target.name)
 
         evaluation = {"instruction_measurements": [
-            dict(_measurement(link, 1723), harness="codex"),
-            dict(_measurement(target, 1928), harness="claude_code"),
+            dict(_measurement(link, 1480), harness="codex"),
+            dict(_measurement(target, 1760), harness="claude_code"),
         ]}
         assert sc.measurement_conflicts(evaluation) == []
 
         index, _ = sc._index_measurements(
             evaluation["instruction_measurements"], lambda v: str(Path(v).resolve()))
         # Both measurements survive the join, which they did not before.
-        assert sorted(m["mean_tokens"] for m in index.values()) == [1723, 1928]
+        assert sorted(m["mean_tokens"] for m in index.values()) == [1480, 1760]
         assert len(index) == 2
 
 
@@ -941,7 +941,7 @@ def test_the_same_file_measured_twice_with_the_same_result_is_not_a_conflict():
         path = Path(d) / "AGENTS.md"
         path.write_text("rules\n", encoding="utf-8")
         evaluation = {"instruction_measurements": [
-            _measurement(path, 474), _measurement(path, 474)]}
+            _measurement(path, 640), _measurement(path, 640)]}
         assert sc.measurement_conflicts(evaluation) == []
 
 
@@ -1432,19 +1432,19 @@ def test_the_floor_excludes_project_blocks_because_they_are_alternatives():
     projects' instruction files made it true of *none*: a request is made in one working
     directory, so it never carries both. On a real environment this overstated the floor by
     a factor of three, and it was the report's headline number."""
-    always = _costed("CLAUDE.md (~)", "claude_code", 709)
-    one = _costed("CLAUDE.md (proj-a)", "claude_code", 1928, scope="project")
-    two = _costed("CLAUDE.md (proj-b)", "claude_code", 1991, scope="project")
-    for c, n in ((one, 983), (two, 0)):
+    always = _costed("CLAUDE.md (~)", "claude_code", 800)
+    one = _costed("CLAUDE.md (proj-a)", "claude_code", 2100, scope="project")
+    two = _costed("CLAUDE.md (proj-b)", "claude_code", 2400, scope="project")
+    for c, n in ((one, 640), (two, 0)):
         c["links"]["cost"]["requests_observed"] = n
     out = sc.stack_cost([always, one, two])["claude_code"]
 
-    assert out["per_request_tokens_floor"] == 709
-    assert [b["tokens"] for b in out["project_blocks"]] == [1991, 1928]
+    assert out["per_request_tokens_floor"] == 800
+    assert [b["tokens"] for b in out["project_blocks"]] == [2400, 2100]
     # The worst case is the heaviest block that was actually carried. `proj-b` is heavier
     # but its project has no recorded request, so naming it would state a cost nobody paid.
     assert out["heaviest_project_block"] == "CLAUDE.md (proj-a)"
-    assert out["in_heaviest_project"] == 709 + 1928
+    assert out["in_heaviest_project"] == 800 + 2100
     assert any("alternatives" in a or "互斥" in a for a in out["assumptions"])
 
 
@@ -1645,7 +1645,7 @@ def test_a_per_request_rate_becomes_a_total_using_the_observed_request_count():
     """
     c = _carried(["claude_code"], "claude_code", rate=709)
     sc._attach_carried_tokens([c], {"observed": {"assistant_messages": 16731}},
-                              {"requests": 8377})
+                              {"requests": 5200})
     cost = c["links"]["cost"]
     assert cost["requests_observed"] == 16731
     assert cost["tokens_carried"] == 709 * 16731
@@ -1655,8 +1655,8 @@ def test_a_per_request_rate_becomes_a_total_using_the_observed_request_count():
 def test_a_rate_is_multiplied_by_its_own_harnesss_traffic_only():
     c = _carried(["codex"], "codex", rate=450)
     sc._attach_carried_tokens([c], {"observed": {"assistant_messages": 16731}},
-                              {"requests": 8377})
-    assert c["links"]["cost"]["tokens_carried"] == 450 * 8377
+                              {"requests": 5200})
+    assert c["links"]["cost"]["tokens_carried"] == 450 * 5200
 
 
 def test_a_component_on_two_harnesses_measured_on_one_is_marked_a_lower_bound():
@@ -1674,7 +1674,7 @@ def test_a_component_on_two_harnesses_measured_on_one_is_marked_a_lower_bound():
     assert cost["carried_excludes"] == ["codex"]
 
 
-def _project_carried(path, rate=1928, harness="claude_code"):
+def _project_carried(path, rate=2100, harness="claude_code"):
     c = _carried([harness], harness, rate=rate)
     c["scope"] = "project"
     c["path"] = path
@@ -1694,10 +1694,10 @@ def test_a_project_scoped_file_is_carried_by_its_own_projects_requests():
     prefix. Using it charged one project's CLAUDE.md to every request in the corpus."""
     c = _project_carried("/w/proj/CLAUDE.md")
     sc._attach_carried_tokens(
-        [c], _collect_by_project({"/w/proj": 983, "/w/other": 15000}), {"requests": 8377})
+        [c], _collect_by_project({"/w/proj": 640, "/w/other": 9000}), {"requests": 5200})
     cost = c["links"]["cost"]
-    assert cost["requests_observed"] == 983
-    assert cost["tokens_carried"] == 1928 * 983
+    assert cost["requests_observed"] == 640
+    assert cost["tokens_carried"] == 2100 * 640
     assert cost["requests_scope"] == "project"
 
 
@@ -1717,8 +1717,8 @@ def test_a_project_with_no_requests_says_so_instead_of_reporting_a_small_number(
     """The real case that exposed this: the largest `carried` figure in a report belonged to
     a project with no requests at all — a file never loaded once, printed as the heaviest
     thing in the stack. Zero is a finding, so it is stated rather than left as a blank."""
-    c = _project_carried("/w/unused/CLAUDE.md", rate=1991)
-    sc._attach_carried_tokens([c], _collect_by_project({"/w/proj": 983}), {"requests": 8377})
+    c = _project_carried("/w/unused/CLAUDE.md", rate=2400)
+    sc._attach_carried_tokens([c], _collect_by_project({"/w/proj": 640}), {"requests": 5200})
     cost = c["links"]["cost"]
     assert cost["requests_observed"] == 0
     assert cost["tokens_carried"] == 0
@@ -1731,8 +1731,8 @@ def test_a_user_scoped_file_still_uses_the_whole_environments_requests():
     c = _carried(["claude_code"], "claude_code", rate=709)
     c["scope"] = "user"
     c["path"] = "/home/u/.claude/CLAUDE.md"
-    sc._attach_carried_tokens([c], _collect_by_project({"/w/proj": 983}, total=17868), {"requests": 8377})
-    assert c["links"]["cost"]["requests_observed"] == 17868
+    sc._attach_carried_tokens([c], _collect_by_project({"/w/proj": 640}, total=11000), {"requests": 5200})
+    assert c["links"]["cost"]["requests_observed"] == 11000
 
 
 def test_a_same_named_project_elsewhere_is_reported_beside_the_figure_not_inside_it():
@@ -1742,12 +1742,12 @@ def test_a_same_named_project_elsewhere_is_reported_beside_the_figure_not_inside
     not proof two paths are one project, so it is never added in."""
     c = _project_carried("/w/new/proj/CLAUDE.md")
     sc._attach_carried_tokens(
-        [c], _collect_by_project({"/w/new/proj": 983, "/w/old/proj": 6724, "/w/unrelated": 99}),
-        {"requests": 8377})
+        [c], _collect_by_project({"/w/new/proj": 640, "/w/old/proj": 3300, "/w/unrelated": 99}),
+        {"requests": 5200})
     cost = c["links"]["cost"]
     # Not merged: the figure stays at what this path can prove.
-    assert cost["tokens_carried"] == 1928 * 983
-    assert cost["requests_elsewhere"] == [{"cwd": "/w/old/proj", "requests": 6724}]
+    assert cost["tokens_carried"] == 2100 * 640
+    assert cost["requests_elsewhere"] == [{"cwd": "/w/old/proj", "requests": 3300}]
     assert "/w/old/proj" in cost["requests_elsewhere_note"]
     # A directory that shares no name is not a candidate, or this would flag everything.
     assert all(e["cwd"] != "/w/unrelated" for e in cost["requests_elsewhere"])
